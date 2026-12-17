@@ -2,6 +2,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <include/datalayer.h>
 
+template<typename T>
+concept GeneratedCanSerialize = requires(T &datapoint) { datapoint.serialize(); };
+
 TEST_CASE("Generated model fingerprint and layout contract", "[generated][model][layout]")
 {
     STATIC_REQUIRE(DataLayer::Model::fingerprint == 0x{{ metadata.modelFingerprint.value }}ULL);
@@ -61,7 +64,7 @@ TEST_CASE("Generated model access and serialization contract", "[generated][mode
     const auto serialized = {{ datapoint.qualifiedName }}.serialize();
     REQUIRE(serialized.size() == sizeof({{ datapoint.qualifiedName }}()));
 {% else %}
-    STATIC_REQUIRE_FALSE(requires { {{ datapoint.qualifiedName }}.serialize(); });
+    STATIC_REQUIRE_FALSE(GeneratedCanSerialize<std::remove_cvref_t<decltype({{ datapoint.qualifiedName }})>>);
 {% endif %}
     }
 {% endfor %}
@@ -70,10 +73,21 @@ TEST_CASE("Generated model access and serialization contract", "[generated][mode
 TEST_CASE("Generated model range contract", "[generated][model][range]")
 {
 {% for type in metadata.types %}
+{% if type.type != 'std::string_view' and not type.allowedValues %}
     SECTION("type {{ type.name }} accepts range boundaries")
     {
     REQUIRE(DataLayer::Detail::checkValue({{ type.name }}{ {{ type.name }}::Minimum }).has_value());
+{% if type.step is none %}
     REQUIRE(DataLayer::Detail::checkValue({{ type.name }}{ {{ type.name }}::Maximum }).has_value());
+{% endif %}
     }
+{% elif type.allowedValues and type.minimum is none and type.maximum is none and type.step is none and type.minimumLength is none and type.maximumLength is none and type.pattern is none %}
+    SECTION("type {{ type.name }} accepts allowed values")
+    {
+{% for value in type.allowedValues %}
+    REQUIRE(DataLayer::Detail::checkValue({{ type.name }}{ {{ type.name }}::AllowedValues[{{ loop.index0 }}] }).has_value());
+{% endfor %}
+    }
+{% endif %}
 {% endfor %}
 }

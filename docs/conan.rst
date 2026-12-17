@@ -14,6 +14,10 @@ Installing the Package from Source
 
 This installs ``datalayer-generator/0.0.1`` into your local Conan cache.
 
+The create step uses an explicit test package to build a separate C++ consumer,
+generate a small model through ``generate_datalayer()``, compile it, and run the
+consumer executable on supported host platforms.
+
 Conan Options
 -------------
 
@@ -28,11 +32,11 @@ Conan Options
      - ``True``
      - Require ``fmt`` and propagate ``-DUSE_FMT`` to consumers.
    * - ``with_file_persistence``
-     - ``False``
+     - ``True``
      - Propagate ``-DUSE_FILE_PERSISTENCE`` to consumers.
-   * - ``with_pybind11``
+   * - ``with_tests``
      - ``False``
-     - Require ``pybind11`` (only needed if you generate Python bindings).
+     - Add Catch2 only for project test builds. It is not a consumer runtime requirement.
 
 Example ``conanfile.txt`` for a consumer project:
 
@@ -57,7 +61,7 @@ automatically.  Use ``find_package`` and the ``generate_datalayer()`` function:
 
 .. code-block:: cmake
 
-   cmake_minimum_required(VERSION 3.19)
+   cmake_minimum_required(VERSION 4.3)
    project(MyApp LANGUAGES CXX)
 
    find_package(DataLayerGenerator REQUIRED)
@@ -82,7 +86,7 @@ The ``generate_datalayer()`` function:
 The ``DataLayerGenerator::DataLayerGenerator`` INTERFACE target:
 
 - Adds ``src/include/`` (the framework headers) to the consumer's include path.
-- Requires C++20.
+- The repository's CMake project configures C++23; the shipped headers are consumed as an interface target.
 - Propagates ``USE_FMT`` and/or ``USE_FILE_PERSISTENCE`` defines when the corresponding Conan options
   are enabled.
 
@@ -116,5 +120,3 @@ The project includes a GCC ARM Cortex-M4 toolchain in ``cmake/arm-cortex-gnu/``.
 - ``.elf``, ``.bin``, and ``.hex`` artefacts are produced in ``install/``.
 - Tests are skipped.
 - Only ``fmt`` is required by Conan (``catch2`` and ``pybind11`` are excluded on ``armv7``).
-</content>
-</invoke>

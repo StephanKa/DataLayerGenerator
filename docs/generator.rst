@@ -192,7 +192,19 @@ The generator validates model files in two passes:
    - Every datapoint ``"type"`` must be a base type, a defined struct, enum, or alias type.
    - Duplicate names and duplicate IDs within a group are rejected.
    - Alias types with both ``"min"`` and ``"max"`` must satisfy ``min < max``.
-  - A datapoint's ``"renamedFrom"`` IDs cannot repeat each other or its current ID.
+   - A datapoint's ``"renamedFrom"`` IDs cannot repeat each other or its current ID.
+   - Processor names and application functions must be unique valid C++ identifiers.
+   - Processor execution must be ``"manual"`` or ``"on_change"``; omitted execution
+     defaults to ``"manual"``.
+   - Processor input/output references must exist, must not be duplicated or share a
+     datapoint within one processor, and must respect READ_ONLY/WRITE_ONLY access.
+   - Output-to-input dependency graphs must not contain cycles.
+
+The focused ``test/python/testProcessorValidator.py`` suite verifies successful
+manual/default and on-change declarations, rejection of WRITE_ONLY inputs and
+READ_ONLY outputs, and rejection of processor dependency cycles. The same
+``processor_validator`` function is used by normal model loading and unsaved
+model analysis in the local editor.
 
 Templates
 ---------
@@ -213,5 +225,3 @@ Three Jinja2 templates drive code generation:
      - ``datalayer_example/pythonBinding.cpp`` — pybind11 module source.
    * - ``rtt.py.jinja2``
      - ``datalayer_example/rtt.py`` — optional SEGGER RTT/PyLink reader and model-specific decoder map.
-</content>
-</invoke>

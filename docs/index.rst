@@ -13,6 +13,7 @@ and optional Python bindings.
    :caption: Getting Started
 
    basic.rst
+   architecture.rst
 
 .. toctree::
    :maxdepth: 2

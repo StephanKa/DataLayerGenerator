@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <include/datalayer.h>
+#include <test/modelTests.h>
 
 TEST_CASE("Test enums")
 {

@@ -12,8 +12,18 @@
 
 namespace DataLayer
 {
-    // data point definition
-
+    /**
+     * @brief Compile-time datapoint definition storing one typed value.
+     * @tparam T Stored value type.
+     * @tparam group Group metadata associated with this datapoint.
+     * @tparam id Datapoint ID offset within @p group.
+     * @tparam Access Access tag selecting available read and write operations.
+     * @tparam Version Datapoint format version.
+     * @tparam Name Compile-time datapoint name.
+     * @tparam AllowUpgrade Whether persistence deserialization may attempt migration.
+     * @tparam Migration Optional migration function used for incompatible stored payload sizes.
+     * @tparam LegacyIds Additional datapoint IDs accepted for runtime lookup.
+     */
     template<typename T,
       GroupInfo group,
       uint16_t id,
@@ -26,7 +36,9 @@ namespace DataLayer
     class DataPoint
     {
       public:
+        /** @brief Stored value type. */
         using ValueType = T;
+        /** @brief Function type for datapoint change observers. */
         using ChangeCallback = void (*)(const T &value, void *context) noexcept;
 
       private:
@@ -37,53 +49,82 @@ namespace DataLayer
         };
 
       public:
+        /** @brief Maximum number of datapoint change observers. */
         static constexpr std::size_t ObserverCapacity{ 4U };
 
+        /** @brief Access tag for this datapoint. */
         constexpr static Access TypeAccess{};
 
+        /** @brief Default construction of the datapoint. */
         consteval DataPoint() = default;
 
+        /** @brief Constructs a datapoint with an initial value.
+         *  @param value Initial stored value.
+         */
         consteval explicit DataPoint(T value) : m_value(value)
         {}
 
+        /** @brief Compile-time datapoint name. */
         static constexpr std::string_view name{ Name };
 
+        /** @brief Gets the global datapoint ID.
+         *  @return The group base ID plus the datapoint ID offset.
+         */
         [[nodiscard]] constexpr static uint16_t getId() noexcept
         {
             return group.baseId + id;
         }
 
+        /** @brief Tests whether an ID is current or legacy for this datapoint.
+         *  @param dataPointId ID to test.
+         *  @return true if @p dataPointId identifies this datapoint.
+         */
         [[nodiscard]] constexpr static bool matchesId(uint32_t dataPointId) noexcept
         {
             return dataPointId == getId() || ((dataPointId == group.baseId + LegacyIds) || ...);
         }
 
+        /** @brief Gets the datapoint format version.
+         *  @return The configured datapoint version.
+         */
         [[nodiscard]] constexpr static auto getVersion() noexcept
         {
             return Version;
         }
 
-        // function to read everytime
+        /** @brief Reads the stored value.
+         *  @return A copy of the stored value.
+         */
         [[nodiscard]] constexpr T operator()() const noexcept
         {
             return m_value;
         }
 
 #ifdef DATALAYER_DEBUG_EXPORT
+        /** @brief Returns the address of the stored value for debug builds.
+         *  @return Pointer to the stored value.
+         *  @note Available only when DATALAYER_DEBUG_EXPORT is defined.
+         */
         [[nodiscard]] constexpr const T *debugValueAddress() const noexcept
         {
             return &m_value;
         }
 #endif
 
-        // function to write anyway
+        /** @brief Assigns a value subject to access-independent range validation.
+         *  @param value Value to store.
+         *  @return This datapoint.
+         */
         constexpr DataPoint &operator=(const T &value)
         {
             setValue(value);
             return *this;
         }
 
-        // function that will be restricted by READ and READ_WRITE access
+        /** @brief Returns a reference to the stored value for readable datapoints.
+         *  @return Reference to the stored value.
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         */
         template<typename A = Access>
             requires Helper::ReadConcept<A>
         [[nodiscard]] T &get() noexcept
@@ -91,7 +132,11 @@ namespace DataLayer
             return m_value;
         }
 
-        // function that will be restricted by READ and READ_WRITE access
+        /** @brief Returns an array element for readable array datapoints.
+         *  @param index Element index.
+         *  @return Reference to the selected element.
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         */
         template<typename A = Access>
             requires Helper::ReadConcept<A> && Detail::IsArray<T>
         [[nodiscard]] constexpr auto &get(size_t index)
@@ -99,6 +144,10 @@ namespace DataLayer
             return m_value.at(index);
         }
 
+        /** @brief Serializes the stored value as a byte span.
+         *  @return Read-only bytes containing the in-memory representation.
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         */
         template<typename A = Access>
             requires Helper::ReadConcept<A>
         [[nodiscard]] auto serialize()
@@ -107,7 +156,11 @@ namespace DataLayer
             return std::as_bytes(std::span{ &m_value, 1 });
         }
 
-        // function that will be restricted by WRITE and READ_WRITE access
+        /** @brief Validates and stores a new value for writable datapoints.
+         *  @param value Value to store.
+         *  @return Range validation result.
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         */
         template<typename A = Access>
             requires Helper::WriteConcept<A>
         [[nodiscard]] constexpr auto set(const T &value) noexcept
@@ -115,7 +168,11 @@ namespace DataLayer
             return setValue(value);
         }
 
-        // function that will be restricted by WRITE and READ_WRITE access
+        /** @brief Validates and stores one array element for writable array datapoints.
+         *  @param index Element index.
+         *  @param value Element value.
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         */
         template<typename A = Access>
             requires Helper::WriteConcept<A> && Detail::IsArray<T>
         constexpr void set(size_t index, const auto &value)
@@ -124,6 +181,11 @@ namespace DataLayer
             notifyChange();
         }
 
+        /** @brief Replaces the stored value from exactly sized serialized bytes.
+         *  @param bytes Source bytes whose size must equal sizeof(T).
+         *  @tparam A Access type, defaulting to this datapoint's access.
+         *  @note Change observers are notified only after a successful copy.
+         */
         template<typename A = Access>
             requires Helper::WriteConcept<A>
         void deserialize(std::span<const std::byte> bytes)
@@ -135,6 +197,10 @@ namespace DataLayer
             }
         }
 
+        /** @brief Returns the compile-time size of an array datapoint.
+         *  @return Number of elements.
+         *  @tparam Type Array value type, defaulting to T.
+         */
         template<typename Type = T>
             requires Detail::IsArray<Type>
         [[nodiscard]] static constexpr auto size() noexcept
@@ -142,11 +208,20 @@ namespace DataLayer
             return Type{}.size();
         }
 
+        /** @brief Reports whether persistence upgrade migration is permitted.
+         *  @return The configured AllowUpgrade value.
+         */
         [[nodiscard]] static constexpr bool getIsUpgradeAllowed() noexcept
         {
             return AllowUpgrade;
         }
 
+        /** @brief Attempts to migrate bytes from a source datapoint version.
+         *  @param sourceVersion Stored datapoint version.
+         *  @param source Stored payload bytes.
+         *  @param destination Destination value to populate.
+         *  @return true if migration produced a destination value.
+         */
         [[nodiscard]] static bool tryMigrate(const DataLayer::Version &sourceVersion, std::span<const std::byte> source, T &destination) noexcept
         {
             if constexpr (!std::is_same_v<decltype(Migration), std::nullptr_t>)
@@ -154,20 +229,33 @@ namespace DataLayer
                 static_assert(std::is_trivially_copyable_v<T>);
                 return Migration(sourceVersion, source, std::as_writable_bytes(std::span{ &destination, 1 }));
             }
-            return false;
+            else
+            {
+                return false;
+            }
         }
 
+        /** @brief Replaces all datapoint observers with one callback.
+         *  @param callback Callback to register.
+         *  @param context Context passed to the callback.
+         */
         constexpr void setChangeCallback(ChangeCallback callback, void *context = nullptr) noexcept
         {
             clearChangeCallbacks();
             std::ignore = addChangeCallback(callback, context);
         }
 
+        /** @brief Removes the datapoint callback previously installed as the single callback. */
         constexpr void clearChangeCallback() noexcept
         {
             clearChangeCallbacks();
         }
 
+        /** @brief Adds a change observer if capacity and duplicate rules allow.
+         *  @param callback Callback to register.
+         *  @param context Context passed to the callback.
+         *  @return false for a null callback or full observer storage; otherwise true.
+         */
         [[nodiscard]] constexpr bool addChangeCallback(ChangeCallback callback, void *context = nullptr) noexcept
         {
             if (callback == nullptr)
@@ -191,6 +279,11 @@ namespace DataLayer
             return true;
         }
 
+        /** @brief Removes a matching callback/context pair.
+         *  @param callback Callback to remove.
+         *  @param context Context associated with the callback.
+         *  @return true if a matching observer was removed.
+         */
         [[nodiscard]] constexpr bool removeChangeCallback(ChangeCallback callback, void *context = nullptr) noexcept
         {
             const auto observer = std::ranges::find_if(
@@ -203,6 +296,7 @@ namespace DataLayer
             return true;
         }
 
+        /** @brief Removes all datapoint change observers. */
         constexpr void clearChangeCallbacks() noexcept
         {
             m_changeCallbacks = {};

@@ -33,6 +33,7 @@ formatters, optional Python bindings, and dependency-free MQTT/CAN adapter bound
 | **fmt support** | Auto-generated `fmt::formatter<>` for all custom structs and enums (`-DENABLE_FMT=ON`) |
 | **Python bindings** | Auto-generated `pybind11` module (`-DENABLE_PYBIND11=ON`) |
 | **SEGGER RTT monitoring** | Generated PyLink reader decodes model-specific RTT datapoint frames without address-based coupling |
+| **IPO processor validation** | Optional processor declarations validate identifiers, references, access modes, execution modes, and dependency cycles |
 | **J-Link debug inspection** | ARM GNU Debug builds export readable datapoint addresses for generated PyLink memory inspection; absent from Release firmware |
 | **JSON & YAML models** | Write model files in JSON or YAML; mixed directories supported |
 | **Cross-compilation** | ARM Cortex-M4 GCC toolchain included |
@@ -44,7 +45,7 @@ formatters, optional Python bindings, and dependency-free MQTT/CAN adapter bound
 
 ### Prerequisites
 
-- CMake ≥ 3.25
+- CMake ≥ 4.3
 - C++23 compiler (GCC 13+, Clang 16+, MSVC 2022 17.5+)
 - Python ≥ 3.9 and [uv](https://docs.astral.sh/uv/) for virtual environments and Python dependencies
 - [Conan 2.x](https://conan.io/)
@@ -85,6 +86,14 @@ cd docker
 ./build-dev-image.sh   # developer image with all tools pre-installed
 ./build-ci-image.sh    # CI image
 ```
+
+For VS Code, reopen the repository in its provided development container.
+
+The repository's CI builds and tests GCC 14, Clang 21, and MSVC 2022
+configurations, and builds Cortex-M4 configurations. It also checks Conan
+packaging and runs Python generator tests. A separate, `continue-on-error` static-analysis job runs cppcheck,
+clang-tidy, and include-what-you-use, so static-analysis findings are advisory
+and do not determine required CI status.
 
 ---
 
@@ -309,7 +318,7 @@ values and apply validated incoming writes. CAN defaults to an 8-byte payload; i
 ## Consuming as a Conan Package
 
 ```bash
-conan create . --build=missing   # build & install into local cache
+conan create . --build=missing   # build the package and test a separate consumer
 ```
 
 In your project's `conanfile.txt`:

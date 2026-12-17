@@ -13,6 +13,7 @@ void captureTrace(const DataLayer::Trace::Record &record) noexcept;
 #include <filesystem>
 #include <fstream>
 #include <include/datalayer.h>
+#include <test/modelTests.h>
 
 #ifdef USE_IPO_PROCESSORS
 void DataLayer::Ipo::Application::updateTestProcessor() noexcept
@@ -746,7 +747,7 @@ TEST_CASE("Test datapoints")
         const auto readStatus = DefaultGroup.deserializeGroup(backend);
         REQUIRE(readStatus.result);
         REQUIRE(readStatus.errorCode == SerializationError::None);
-        REQUIRE(test() == expected);
+        REQUIRE((test() == expected));
     }
 
     SECTION("group file deserialization rejects corrupt payload")
@@ -1077,7 +1078,7 @@ TEST_CASE("Test datapoints")
         constexpr Temperature newValue{ .raw = 7777, .value = 77.7F };
         const auto [success, check] = Dispatcher.setDatapoint(test.getId(), newValue);
         REQUIRE(success);
-        REQUIRE(check == DataLayer::Detail::RangeCheck::notChecked);
+        REQUIRE(check == DataLayer::Detail::RangeCheck::ok);
         REQUIRE(test().raw == newValue.raw);
     }
 

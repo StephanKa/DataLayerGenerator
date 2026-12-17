@@ -86,7 +86,7 @@ API Reference
 .. doxygenstruct:: SerializationStatus
    :members:
 
-.. doxygenenum:: SerializationError
+See :cpp:enum:`SerializationError` for the error values.
 
 .. doxygenstruct:: Serialization
    :members:

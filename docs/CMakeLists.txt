@@ -54,9 +54,9 @@ FILE(GLOB_RECURSE SPHINX_RST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/*.rst")
 
 ADD_CUSTOM_COMMAND(
     OUTPUT  "${SPHINX_INDEX_FILE}"
-    COMMAND "${SPHINX_EXECUTABLE}"
+    COMMAND "${SPHINX_BUILD_EXECUTABLE}"
             -b html
-            -Dbreathe_projects.DataLayerGenerator="${DOXYGEN_OUTPUT_DIR}/xml"
+            "-Dbreathe_projects.DataLayerGenerator=${DOXYGEN_OUTPUT_DIR}/xml"
             -Dhtml_theme=sphinx_rtd_theme
             "${SPHINX_SOURCE}"
             "${SPHINX_BUILD}"

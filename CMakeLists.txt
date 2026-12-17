@@ -1,4 +1,4 @@
-CMAKE_MINIMUM_REQUIRED(VERSION 3.25)
+CMAKE_MINIMUM_REQUIRED(VERSION 4.3)
 
 INCLUDE(cmake/ProjectSettings.cmake)
 # When building docs only we skip Conan and all C++ targets.
@@ -23,6 +23,9 @@ SET(CMAKE_CXX_EXTENSIONS OFF)
 MESSAGE("Using C++ standard ${CMAKE_CXX_STANDARD}")
 
 INCLUDE(cmake/Options.cmake)
+IF(ENABLE_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    LIST(APPEND CONAN_INSTALL_ARGS "-o" "datalayer-generator/*:with_tests=True")
+ENDIF()
 INCLUDE(cmake/StandardProjectSettings.cmake)
 INCLUDE(cmake/PreventInSourceBuilds.cmake)
 INCLUDE(cmake/Python.cmake)

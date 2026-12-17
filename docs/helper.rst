@@ -34,7 +34,7 @@ PersistenceType
 Controls how a group's data is persisted.  Set in ``groups.json`` and propagated into
 :cpp:struct:`DataLayer::GroupInfo`.
 
-.. doxygenenum:: DataLayer::PersistenceType
+See :cpp:enum:`DataLayer::PersistenceType` for the values.
 
 Access Tag Types
 ----------------

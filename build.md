@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- CMake 3.25 or later
+- CMake 4.3 or later
 - A C++23-capable compiler
 - Python 3.9 or later with `Flask`, `jinja2`, `jsonschema`, and `PyYAML`
 - Conan 2.x for C++ dependencies
@@ -13,6 +13,20 @@ Install ``uv`` and create the project virtual environment:
 uv venv
 uv pip install --python .venv\Scripts\python.exe -r src\generator\requirements.txt
 ```
+
+With `ENABLE_VENV=OFF` (the default), CMake checks the selected Python
+interpreter for generator dependencies and does not install into it. Pass
+`-DPython_EXECUTABLE=<path-to-python>` to select the environment. With
+`ENABLE_VENV=ON`, CMake creates a build-local virtual environment and installs
+the generator requirements there using uv.
+
+For a containerized development environment, build the existing Docker dev
+image or open the repository in VS Code's development container.
+
+The Dockerfile provides separate CI and development targets. The development
+target includes CMake, GCC/Clang tooling, cppcheck, clang-tidy, IWYU,
+ccache, Doxygen, uv, and Conan. The dev-container configuration declares
+VS Code C++/CMake/Python extensions. The container runs as the `dev` user.
 
 Install project dependencies before configuring a normal host build:
 
@@ -44,6 +58,25 @@ conan create . --build=missing
 
 The Conan options `with_fmt` and `with_file_persistence` control the matching
 `USE_FMT` and `USE_FILE_PERSISTENCE` compile definitions exported to consumers.
+Catch2 is a test-only Conan requirement selected by host builds with
+`ENABLE_TESTING=ON`; package consumers do not inherit it.
+
+The Conan package also has an explicit test package. `conan create` builds a
+separate consumer that uses `generate_datalayer()`, compiles a small model, and
+runs the consumer executable when the host can execute it.
+
+## CI And Static Analysis
+
+Pushes and pull requests run host C++ builds and tests on GCC 14, Clang 21,
+and MSVC 2022, plus GCC ARM Cortex-M4 builds. Python generator tests, formatting
+and repository checks, Docker image builds, and the Conan package/consumer are
+separate jobs.
+
+The static-analysis job enables cppcheck, clang-tidy, and include-what-you-use.
+Its workflow job is marked `continue-on-error`; static-analysis findings are
+advisory and do not by themselves fail the required build/test status. The
+analyzer options can also be enabled locally with `ENABLE_CPPCHECK`,
+`ENABLE_CLANG_TIDY`, and `ENABLE_INCLUDE_WHAT_YOU_USE`.
 
 ## List Presets
 
@@ -150,6 +183,24 @@ Run the focused editor API tests with:
 .\.venv\Scripts\python.exe test\python\testModelEditor.py
 ```
 
+Run the IPO processor validator tests with:
+
+```powershell
+.\.venv\Scripts\python.exe test\python\testProcessorValidator.py
+```
+
+These tests cover valid manual/on-change processors, manual defaults,
+WRITE_ONLY inputs, READ_ONLY outputs, and output-to-input dependency cycles.
+
+## AI-Assisted Development
+
+The repository includes detailed AI role contracts under `.ai/agents/` and
+discovery entry points under `.github/agents/`. Shared rules are under
+`.github/instructions/`, with focused procedures under `.github/skills/`.
+These workflows are opt-in: requirements and implementation reviews have
+separate approval boundaries, and `Agents.md` documents the repository-specific
+stop conditions. They do not change build or release behavior.
+
 ## Python Wheel
 
 Build the generated Python extension as a wheel with CMake as the single build authority:
@@ -213,14 +264,18 @@ Cross builds do not build or run the host Catch2 tests.
 The CMake documentation target uses Sphinx and Doxygen. Install the Python packages required by the docs:
 
 ```powershell
-uv pip install --python .venv\Scripts\python.exe sphinx sphinx-rtd-theme breathe sphinx-copybutton
+uv pip install --python .venv\Scripts\python.exe sphinx sphinx-rtd-theme breathe sphinx-copybutton sphinxcontrib-mermaid
 ```
 
-For a standalone documentation check, first configure a docs build to generate the Doxygen XML, then build the Sphinx target supplied by CMake. A source-only syntax/link check can be run with:
+With Doxygen available on `PATH`, configure and build the documentation:
 
 ```powershell
-sphinx-build -W -b dummy docs build/docs-check
+cmake -S . -B build\docs -DDOCS_ONLY=ON -DENABLE_DOCS=ON "-DPython_EXECUTABLE=$PWD\.venv\Scripts\python.exe" "-DSPHINX_BUILD_EXECUTABLE=$PWD\.venv\Scripts\sphinx-build.exe"
+cmake --build build\docs --config Debug --target Sphinx
 ```
+
+Doxygen generates XML from the framework headers; Sphinx writes HTML to
+`build\docs\docs\sphinx`. Mermaid diagrams in the HTML use a CDN by default.
 
 ## Formatting and Pre-commit
 

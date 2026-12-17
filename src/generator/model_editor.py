@@ -293,6 +293,7 @@ def render_header_preview(model, schema):
     _, enums, types, groups, structs, data_points, processors = validated_sections(model, schema)
     template_directory = Path(__file__).parent.parent / 'template'
     template = Environment(loader=FileSystemLoader(template_directory)).get_template('datalayer.h.jinja2')
+    metadata = generator_module.create_model_metadata(enums, groups, structs, data_points, types)
     return template.render(
         enums=enums,
         groups=groups,
@@ -303,6 +304,7 @@ def render_header_preview(model, schema):
         prefix_map=PREFIX_MAP,
         types=types,
         processors=processors,
+        model_fingerprint=int(metadata['modelFingerprint']['value'], 16),
     )
 
 

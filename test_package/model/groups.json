@@ -1,0 +1,10 @@
+{
+  "Groups": [
+    {
+      "baseId": "0x1000",
+      "name": "ConsumerGroup",
+      "persistence": "None",
+      "version": "1.0.0"
+    }
+  ]
+}

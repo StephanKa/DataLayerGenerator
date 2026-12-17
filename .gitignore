@@ -4,5 +4,6 @@ cmake-build-*/
 *.pyc
 build/
 out/
+workflow-runs/
 conanfile.txt
 CMakeUserPresets.json

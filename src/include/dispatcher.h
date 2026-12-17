@@ -17,15 +17,25 @@
 
 namespace DataLayer
 {
+    /**
+     * @brief Dispatches runtime datapoint ID reads and writes across group mappings.
+     * @tparam GroupInfos Group mapping types managed by the dispatcher.
+     */
     template<typename... GroupInfos>
     struct Dispatcher
     {
+        /** @brief Tuple type holding references to managed group mappings. */
         using ArgsT = std::tuple<GroupInfos &...>;
+        /** @brief References to the managed group mappings. */
         ArgsT groups;
 
+        /** @brief Constructs a dispatcher from group mappings.
+         *  @param groupInfos References to group mappings.
+         */
         consteval explicit Dispatcher(GroupInfos &...groupInfos) : groups(groupInfos...)
         {}
 
+        /** @brief Prints the structure and datapoint IDs when formatted output support is enabled. */
         void printStructure() const
         {
 #ifdef USE_FMT
@@ -34,6 +44,12 @@ namespace DataLayer
 #endif
         }
 
+        /** @brief Writes a value through a matching runtime datapoint ID.
+         *  @tparam T Value type.
+         *  @param dataPointId Current or legacy datapoint ID.
+         *  @param value Value to validate and store.
+         *  @return Success and range-check information.
+         */
         template<typename T>
         [[nodiscard]] constexpr Detail::CheckResult setDatapoint(uint32_t dataPointId, const T &value) const
         {
@@ -58,6 +74,12 @@ namespace DataLayer
             return result;
         }
 
+        /** @brief Reads a value through a matching runtime datapoint ID.
+         *  @tparam T Requested value type.
+         *  @param dataPointId Current or legacy datapoint ID.
+         *  @param value Destination populated when the ID and type match.
+         *  @return true if a readable matching datapoint supplied the value.
+         */
         template<typename T>
         [[nodiscard]] constexpr bool getDatapoint(uint32_t dataPointId, T &value) const
         {

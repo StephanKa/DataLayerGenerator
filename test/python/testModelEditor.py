@@ -1,6 +1,8 @@
 """Tests for the local Flask model editor API."""
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -68,6 +70,21 @@ class TestModelEditor(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.get_json()['valid'])
         self.assertIn('struct GeneratedDispatcher', response.get_json()['header'])
+        with tempfile.TemporaryDirectory() as output_directory:
+            src = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src'))
+            subprocess.run(
+                [sys.executable, os.path.join(src, 'generator', 'generator.py'),
+                 '--model_dir', self.model_directory, '--out_dir', output_directory,
+                 '--template_dir', os.path.join(src, 'template'),
+                 '--schema_dir', os.path.join(src, 'generator')],
+                check=True, capture_output=True, text=True,
+            )
+            header_path = os.path.join(output_directory, 'generated', 'include', 'datalayer.h')
+            with open(header_path, encoding='utf-8') as header_file:
+                generated_header = header_file.read()
+        fingerprint = re.search(r'inline constexpr uint64_t fingerprint\{ 0x[0-9a-f]{16}ULL \};', generated_header)
+        self.assertIsNotNone(fingerprint)
+        self.assertIn(fingerprint.group(0), response.get_json()['header'])
 
     def test_invalid_model_is_not_written(self):
         """Saving an invalid model reports the error without modifying source files."""

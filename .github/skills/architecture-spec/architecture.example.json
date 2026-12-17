@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "components": [
+    {
+      "id": "app",
+      "description": "Application entry point and user interaction.",
+      "paths": ["src/app/**"],
+      "public_headers": [],
+      "cmake_targets": ["app"],
+      "external_dependencies": []
+    },
+    {
+      "id": "core",
+      "description": "Reusable application logic.",
+      "paths": ["src/core/**"],
+      "public_headers": ["include/core/**"],
+      "cmake_targets": ["core"],
+      "external_dependencies": []
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "app",
+      "to": "core",
+      "via": "both",
+      "reason": "The application invokes the core API."
+    }
+  ],
+  "data_flows": [
+    {
+      "id": "app-command",
+      "from": "app",
+      "to": "core",
+      "data": "Validated application command",
+      "mode": "sync",
+      "thread_boundary": "Same thread",
+      "ownership": "The caller retains command ownership",
+      "requirements": []
+    }
+  ],
+  "policy": {
+    "unmapped_severity": "error",
+    "unresolved_include_allowlist": ["string", "vector", "memory", "iostream", "cstdint"]
+  }
+}

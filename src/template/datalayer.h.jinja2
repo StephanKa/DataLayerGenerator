@@ -1,4 +1,7 @@
 #pragma once
+/** @file
+ * @brief Model-specific datapoints, descriptors, and dispatcher.
+ */
 #include <dispatcher.h>
 #include <array>
 #include <cstddef>
@@ -11,11 +14,12 @@
 #ifdef DATALAYER_DEBUG_EXPORT
 namespace DataLayer::Debug
 {
+    /** @brief Address and size information for a debugger-visible datapoint. */
     struct DatapointEntry
     {
-        uint16_t id;
-        uint16_t size;
-        const void *address;
+        uint16_t id; /**< Global datapoint identifier. */
+        uint16_t size; /**< Size of the stored value in bytes. */
+        const void *address; /**< Address of the stored value. */
     };
 
     static_assert(sizeof(DatapointEntry) == 8);
@@ -48,6 +52,8 @@ namespace DataLayer::Debug
 /**
 * {{ dp.description }}
 */
+{% else %}
+/** @brief Generated model datapoint. */
 {% endif -%}
 constinit DataLayer::DataPoint<
 {%- if dp.arraySize > 0 -%}
@@ -64,17 +70,23 @@ constinit DataLayer::DataPoint<
 {% if types | length > 0 -%}
 // defines all custom data types
 {% for type in types -%}
+/** @brief Generated constrained model type. */
 struct {{ type.name }} : DataLayer::Detail::BaseType<{{ type.type }}>
 {
+    /** @brief Underlying value type. */
     using Type = {{ type.type }};
 {% if type.type != 'std::string_view' -%}
+    /** @brief Lower bound of the accepted range. */
     static constexpr Type Minimum{ {% if type.min is not none %}{{ type.min }}{% else %}std::numeric_limits<Type>::min(){% endif %} };
+    /** @brief Upper bound of the accepted range. */
     static constexpr Type Maximum{ {% if type.max is not none %}{{ type.max }}{% else %}std::numeric_limits<Type>::max(){% endif %} };
 {% endif -%}
 {% if type.step is not none -%}
+    /** @brief Required step between accepted values. */
     static constexpr Type Step{ {{ type.step }} };
 {% endif -%}
 {% if type.allowedValues -%}
+    /** @brief Explicitly accepted values. */
     static constexpr std::array<Type, {{ type.allowedValues | length }}> AllowedValues{
 {% for value in type.allowedValues -%}
         {% if type.type == 'std::string_view' %}std::string_view{ {{ value | tojson }} }{% elif type.type == 'bool' %}{{ 'true' if value else 'false' }}{% else %}{{ value }}{% endif %}{% if not loop.last %},{% endif %}
@@ -82,12 +94,15 @@ struct {{ type.name }} : DataLayer::Detail::BaseType<{{ type.type }}>
     };
 {% endif -%}
 {% if type.minLength is not none -%}
+    /** @brief Minimum accepted string length. */
     static constexpr size_t MinimumLength{ {{ type.minLength }}U };
 {% endif -%}
 {% if type.maxLength is not none -%}
+    /** @brief Maximum accepted string length. */
     static constexpr size_t MaximumLength{ {{ type.maxLength }}U };
 {% endif -%}
 {% if type.pattern is not none -%}
+    /** @brief Pattern used to validate string values. */
     static constexpr std::string_view Pattern{ {{ type.pattern | tojson }} };
 {% endif -%}
 
@@ -101,19 +116,23 @@ struct {{ type.name }} : DataLayer::Detail::BaseType<{{ type.type }}>
 // defines all enumeration
 {% endif -%}
 {% for enum in enums -%}
+/** @brief Generated model enumeration. */
 enum class {{ enum.name }} : {{ enum.type }}
 {
 {%- if enum.autoId %}
 {%- for value in enum["values"] %}
+    /** @brief Generated enumeration value. */
     {{ value }},
 {%- endfor %}
 {%- else %}
 {%- for value in enum["values"] | sort(attribute='value') %}
+    /** @brief Generated enumeration value. */
     {{ value.name }} = {{ value.value }},
 {%- endfor %}
 {%- endif %}
 };
 
+/** @brief Generated enumeration values. */
 constexpr std::array<{{ enum.name }}, {{ enum["values"] | length }}> {{ enum.name }}Range{
 {%- if enum.autoId %}
 {%- for value in enum["values"] %}
@@ -131,9 +150,11 @@ constexpr std::array<{{ enum.name }}, {{ enum["values"] | length }}> {{ enum.nam
 // defines all custom made structures
 {% endif -%}
 {% for struct in structs -%}
+/** @brief Generated model structure. */
 struct {{ struct.name }}
 {
     {%- for parameter in struct.parameter | sort(attribute='name') %}
+    /** @brief Generated model field. */
     {{ parameter.value }} {{ parameter.name }};
     {%- endfor %}
 };
@@ -142,6 +163,12 @@ struct {{ struct.name }}
 {% for dp in data_points if dp.migration -%}
 namespace DataLayer::Migration
 {
+/** @brief Migrate a persisted datapoint value into its current representation.
+ * @param sourceVersion Version of the persisted value.
+ * @param source Persisted value bytes.
+ * @param destination Buffer for the migrated value.
+ * @return Whether migration succeeded.
+ */
 bool {{ dp.migration }}(const Version &sourceVersion, std::span<const std::byte> source, std::span<std::byte> destination) noexcept;
 }
 {% endfor %}
@@ -154,6 +181,8 @@ bool {{ dp.migration }}(const Version &sourceVersion, std::span<const std::byte>
 /**
 * {{ group.description }}
 */
+{% else %}
+/** @brief Metadata for a generated model group. */
 {% endif -%}
 constexpr DataLayer::GroupInfo<{{ group.baseId }}, FixedString{"{{ group.name }}"}, {{ group.allowUpgrade }}, DataLayer::PersistenceType::{{ group.persistence }}, DataLayer::Version{ {{ group.version.major }}, {{ group.version.minor }}, {{ group.version.build }} }> {{ group.name }}Info;
 {% endfor %}
@@ -185,6 +214,7 @@ namespace {{ dp.namespace }}
 // defines group to datapoint mapping
 {%- endif -%}
 {%- for group in group_data_points_mapping %}
+/** @brief Generated group-to-datapoint mapping. */
 constexpr DataLayer::GroupDataPointMapping {{ group  }} { {{ group }}Info, {% for parameter in group_data_points_mapping[group] -%}
     {{ parameter }}{% if not loop.last %}, {% endif %}
     {%- endfor %} };
@@ -194,6 +224,7 @@ constexpr DataLayer::GroupDataPointMapping {{ group  }} { {{ group }}Info, {% fo
 namespace DataLayer::Ipo::Application
 {
 {% for processor in processors -%}
+    /** @brief Application-provided processor implementation. */
     void {{ processor.function }}() noexcept;
 {% endfor %}
 }
@@ -201,14 +232,19 @@ namespace DataLayer::Ipo::Application
 namespace DataLayer::Ipo
 {
 {% for processor in processors -%}
+    /** @brief Generated wrapper for an application processor. */
     struct {{ processor.name }}
     {
+        /** @brief Invoke the application processor. */
         static void process() noexcept
         {
             Application::{{ processor.function }}();
         }
 
 {% if processor.execution == 'on_change' -%}
+        /** @brief Register change observers for processor inputs.
+         * @return Whether registration succeeded for every input.
+         */
         [[nodiscard]] static bool initialize() noexcept
         {
             bool result = true;
@@ -218,6 +254,9 @@ namespace DataLayer::Ipo
             return result;
         }
 
+        /** @brief Run the processor if an input has changed.
+         * @return Whether the processor ran.
+         */
         [[nodiscard]] static bool processIfChanged() noexcept
         {
             if (!dirty)
@@ -246,85 +285,100 @@ namespace DataLayer::Ipo
 
 namespace DataLayer::Model
 {
+    /** @brief Fingerprint of the validated model. */
     inline constexpr uint64_t fingerprint{ 0x{{ "%016x" | format(model_fingerprint) }}ULL };
 
+    /** @brief Access permitted by a datapoint. */
     enum class Access : uint8_t
     {
-        ReadOnly,
-        WriteOnly,
-        ReadWrite
+        ReadOnly, /**< Reads only. */
+        WriteOnly, /**< Writes only. */
+        ReadWrite /**< Reads and writes. */
     };
 
+    /** @brief Metadata describing a generated group. */
     struct GroupDescriptor
     {
-        std::string_view name;
-        uint16_t baseId;
-        Version version;
-        PersistenceType persistence;
-        bool allowUpgrade;
+        std::string_view name; /**< Group name. */
+        uint16_t baseId; /**< Base identifier added to datapoint identifiers. */
+        Version version; /**< Group version. */
+        PersistenceType persistence; /**< Persistence mode. */
+        bool allowUpgrade; /**< Whether version upgrades are allowed. */
     };
 
+    /** @brief Metadata describing a generated datapoint. */
     struct DatapointDescriptor
     {
-        std::string_view name;
-        std::string_view qualifiedName;
-        std::string_view group;
-        std::string_view type;
-        uint16_t id;
-        uint32_t globalId;
-        std::span<const uint32_t> legacyIds;
-        Version version;
-        Access access;
-        size_t arraySize;
+        std::string_view name; /**< Unqualified name. */
+        std::string_view qualifiedName; /**< Name including any namespace. */
+        std::string_view group; /**< Owning group name. */
+        std::string_view type; /**< Model value type. */
+        uint16_t id; /**< Identifier relative to the group base. */
+        uint32_t globalId; /**< Current global identifier. */
+        std::span<const uint32_t> legacyIds; /**< Previous global identifiers. */
+        Version version; /**< Datapoint version. */
+        Access access; /**< Permitted access. */
+        size_t arraySize; /**< Array element count, or zero for a scalar. */
     };
 
+    /** @brief Target-specific storage sizes for a datapoint. */
     struct DatapointLayoutDescriptor
     {
-        std::string_view qualifiedName;
-        std::string_view group;
-        size_t ramBytes;
-        size_t flashBytes;
-        size_t alignmentBytes;
-        size_t persistenceBytes;
+        std::string_view qualifiedName; /**< Name including any namespace. */
+        std::string_view group; /**< Owning group name. */
+        size_t ramBytes; /**< Size of the datapoint object in bytes. */
+        size_t flashBytes; /**< Size of its stored value in bytes. */
+        size_t alignmentBytes; /**< Alignment of the datapoint object in bytes. */
+        size_t persistenceBytes; /**< Serialized record size, or zero if not persisted. */
     };
 
+    /** @brief Aggregate target-specific storage sizes for a group. */
     struct GroupLayoutDescriptor
     {
-        std::string_view name;
-        size_t ramBytes;
-        size_t flashBytes;
-        size_t alignmentBytes;
-        size_t persistenceBytes;
+        std::string_view name; /**< Group name. */
+        size_t ramBytes; /**< Datapoint and group observer storage in bytes. */
+        size_t flashBytes; /**< Sum of stored value sizes in bytes. */
+        size_t alignmentBytes; /**< Maximum datapoint alignment in bytes. */
+        size_t persistenceBytes; /**< Serialized group size, or zero if not persisted. */
     };
 
 {% for datapoint in data_points %}
+    /** @brief Legacy global identifiers for this datapoint. */
     inline constexpr std::array<uint32_t, {{ datapoint.renamedFrom | length }}> DatapointLegacyIds{{ loop.index0 }}{
 {%- for legacy_id in datapoint.renamedFrom %}
         0x{{ "%04x" | format(groups | selectattr('name', 'equalto', datapoint.group) | map(attribute='baseId') | first | int(base=0) + legacy_id) }}{% if not loop.last %},{% endif %}
 {%- endfor %}
     };
 {% endfor %}
+    /** @brief Group metadata in model order. */
     inline constexpr std::array<GroupDescriptor, {{ groups | length }}> groups{
 {%- for group in groups %}
         GroupDescriptor{ "{{ group.name }}", {{ group.baseId }}, Version{ {{ group.version.major }}, {{ group.version.minor }}, {{ group.version.build }} }, PersistenceType::{{ group.persistence }}, {{ group.allowUpgrade }} }{% if not loop.last %},{% endif %}
 {%- endfor %}
     };
+    /** @brief Datapoint metadata in model order. */
     inline constexpr std::array<DatapointDescriptor, {{ data_points | length }}> datapoints{
 {%- for datapoint in data_points %}
         DatapointDescriptor{ "{{ datapoint.name }}", "{% if datapoint.namespace %}{{ datapoint.namespace }}::{% endif %}{{ datapoint.name }}", "{{ datapoint.group }}", "{{ datapoint.type }}", 0x{{ "%04x" | format(datapoint.id) }}, 0x{{ "%04x" | format(groups | selectattr('name', 'equalto', datapoint.group) | map(attribute='baseId') | first | int(base=0) + datapoint.id) }}, std::span<const uint32_t>{ DatapointLegacyIds{{ loop.index0 }} }, Version{ {{ datapoint.version.major }}, {{ datapoint.version.minor }}, {{ datapoint.version.build }} }, Access::{% if datapoint.access == 'READ_ONLY' %}ReadOnly{% elif datapoint.access == 'WRITE_ONLY' %}WriteOnly{% else %}ReadWrite{% endif %}, {{ datapoint.arraySize }}U }{% if not loop.last %},{% endif %}
 {%- endfor %}
     };
+    /** @brief Target-specific datapoint layout metadata. */
     inline constexpr std::array<DatapointLayoutDescriptor, {{ data_points | length }}> datapointLayouts{
 {%- for datapoint in data_points %}
         DatapointLayoutDescriptor{ "{% if datapoint.namespace %}{{ datapoint.namespace }}::{% endif %}{{ datapoint.name }}", "{{ datapoint.group }}", sizeof({{ datapoint.qualifiedName if datapoint.qualifiedName is defined else (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}), sizeof({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}()), alignof(decltype({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }})), {% set datapoint_group = groups | selectattr('name', 'equalto', datapoint.group) | first %}{% if datapoint_group.persistence == 'None' %}0U{% else %}sizeof(DataLayer::Persistence::RecordHeader) + sizeof({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}()){% endif %} }{% if not loop.last %},{% endif %}
 {%- endfor %}
     };
+    /** @brief Target-specific group layout metadata. */
     inline constexpr std::array<GroupLayoutDescriptor, {{ groups | length }}> groupLayouts{
 {%- for group in groups %}
         GroupLayoutDescriptor{ "{{ group.name }}", {{ group.name }}Info.observerStorageBytes(){% for datapoint in data_points if datapoint.group == group.name %} + sizeof({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}){% endfor %}, 0U{% for datapoint in data_points if datapoint.group == group.name %} + sizeof({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}()){% endfor %}, std::max<std::size_t>({ 1U{% for datapoint in data_points if datapoint.group == group.name %}, alignof(decltype({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }})){% endfor %} }), {% if group.persistence == 'None' %}0U{% else %}sizeof(DataLayer::Persistence::Header){% for datapoint in data_points if datapoint.group == group.name %} + sizeof(DataLayer::Persistence::RecordHeader) + sizeof({{ (datapoint.namespace ~ '::' if datapoint.namespace else '') ~ datapoint.name }}()){% endfor %}{% endif %} }{% if not loop.last %},{% endif %}
 {%- endfor %}
     };
 
+    /** @brief Find a group by name.
+     * @param name Group name.
+     * @return Matching descriptor, or nullptr if not found.
+     */
     [[nodiscard]] constexpr const GroupDescriptor *findGroup(const std::string_view name) noexcept
     {
         for (const auto &group : groups)
@@ -337,6 +391,10 @@ namespace DataLayer::Model
         return nullptr;
     }
 
+    /** @brief Find a datapoint by current or legacy global identifier.
+     * @param dataPointId Current or legacy global identifier.
+     * @return Matching descriptor, or nullptr if not found.
+     */
     [[nodiscard]] constexpr const DatapointDescriptor *findDatapoint(const uint32_t dataPointId) noexcept
     {
         for (const auto &datapoint : datapoints)
@@ -371,7 +429,7 @@ static_assert(0U{% for group in group_data_points_mapping -%}
               "DataLayer datapoint objects exceed DATALAYER_MAX_OBJECT_BYTES");
 #endif
 
-// Dispatcher uses a generated two-level perfect hash for current and legacy datapoint IDs.
+/** @brief Dispatch typed access using current and legacy global datapoint identifiers. */
 struct GeneratedDispatcher
 {
   private:
@@ -460,6 +518,7 @@ struct GeneratedDispatcher
     }
 
   public:
+    /** @brief Print group datapoints when fmt support is enabled. */
     void printStructure() const
     {
 #ifdef USE_FMT
@@ -469,6 +528,12 @@ struct GeneratedDispatcher
 #endif
     }
 
+    /** @brief Write a datapoint addressed by a current or legacy global identifier.
+     * @tparam T Value type, which must match the datapoint type.
+     * @param dataPointId Current or legacy global identifier.
+     * @param value Value to write.
+     * @return Dispatch success and the datapoint range-check result.
+     */
     template<typename T>
     [[nodiscard]] constexpr DataLayer::Detail::CheckResult setDatapoint(const uint32_t dataPointId, const T &value) const
     {
@@ -483,6 +548,12 @@ struct GeneratedDispatcher
         }
     }
 
+    /** @brief Read a datapoint addressed by a current or legacy global identifier.
+     * @tparam T Value type, which must match the datapoint type.
+     * @param dataPointId Current or legacy global identifier.
+     * @param value Receives the datapoint value on success.
+     * @return Whether a readable datapoint of the requested type was found.
+     */
     template<typename T>
     [[nodiscard]] constexpr bool getDatapoint(const uint32_t dataPointId, T &value) const
     {
@@ -498,11 +569,13 @@ struct GeneratedDispatcher
     }
 };
 
+/** @brief Dispatcher for this generated model. */
 constexpr GeneratedDispatcher Dispatcher{};
 
 #ifdef DATALAYER_DEBUG_EXPORT
 extern "C"
 {
+/** @brief Readable datapoints exported for debugger inspection. */
 [[gnu::used, gnu::section(".datalayer_debug")]] inline const DataLayer::Debug::DatapointEntry DataLayerDebugDatapoints[]{
 {%- for datapoint in data_points if datapoint.access != 'WRITE_ONLY' %}
     { {% if datapoint.namespace %}{{ datapoint.namespace }}::{% endif %}{{ datapoint.name }}.getId(), static_cast<uint16_t>(sizeof({% if datapoint.namespace %}{{ datapoint.namespace }}::{% endif %}{{ datapoint.name }}())), {% if datapoint.namespace %}{{ datapoint.namespace }}::{% endif %}{{ datapoint.name }}.debugValueAddress() },

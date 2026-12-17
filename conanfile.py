@@ -23,10 +23,12 @@ class DataLayerGeneratorConan(ConanFile):
     options = {
         'with_fmt': [True, False],
         'with_file_persistence': [True, False],
+        'with_tests': [True, False],
     }
     default_options = {
         'with_fmt': True,
         'with_file_persistence': True,
+        'with_tests': False,
         'fmt/*:header_only': True,
     }
 
@@ -57,6 +59,11 @@ class DataLayerGeneratorConan(ConanFile):
         """Declare runtime dependencies based on enabled options."""
         if self.options.with_fmt:
             self.requires('fmt/12.1.0')
+
+    def build_requirements(self):
+        """Add Catch2 only for project test builds."""
+        if self.options.with_tests:
+            self.test_requires('catch2/3.16.1')
 
     def generate(self):
         """Generate build system files for the CMake install step."""

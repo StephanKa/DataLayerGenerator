@@ -38,4 +38,13 @@ DataLayerGenerator is a header-only C++23 framework and a Python/Jinja2 model ge
 ## Git
 
 - Keep commits focused by topic: framework/generator behavior, adapters, tests, and documentation should be separate when practical.
+- Use Conventional Commit messages for future commits; do not rewrite history.
 - Do not commit generated build artifacts or unrelated formatting changes.
+
+## AI Workflows
+
+- Detailed roles are under `.ai/agents/`, with corresponding `.github/agents/` entry points.
+- Shared guidance is under `.github/instructions/`; task-specific workflows are under `.github/skills/`.
+- The requirements-review and implementation-review workflows are opt-in and require the approvals described in their skills. Requirements approval does not authorize implementation.
+- Draft requirements belong in `docs/requirements/`; do not approve them or invent subsystem boundaries on the user's behalf.
+- Bootstrap-managed updates require a separate upstream checkout and tools; this repository does not currently have a managed bootstrap manifest.

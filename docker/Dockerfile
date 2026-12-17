@@ -6,7 +6,7 @@ FROM ubuntu:24.04 as cpp-docker-common
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG CLANG_COMPILER_VERSION=17
-ARG CMAKE_VERSION=3.30.5
+ARG CMAKE_VERSION=4.3.4
 ENV PATH="${PATH}:/cmake-${CMAKE_VERSION}-linux-x86_64/bin/:"
 
 RUN apt-get update && apt-get -y dist-upgrade && apt-get -y install --fix-missing \
@@ -78,6 +78,8 @@ RUN sed -i 's/\\h/docker/;s/01;32m/01;33m/' /home/${DEV_USER}/.bashrc \
   && mkdir /home/${DEV_USER}/git
 
 RUN uv tool install conan
+
+FROM cpp-docker-dev as cpp-docker-devcontainer
 
 
 FROM cpp-docker-common as cpp-docker-ci

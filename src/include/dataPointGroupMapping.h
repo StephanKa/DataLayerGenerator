@@ -17,32 +17,53 @@ namespace DataLayer
     struct Dispatcher;
 
 #ifdef USE_TRANSACTIONAL_UPDATES
+    /** @brief Datapoint identifier and value for a transactional group update.
+     *  @tparam T Type of the referenced value.
+     */
     template<typename T>
     struct DatapointUpdate
     {
+        /** @brief Current or legacy datapoint ID to update. */
         uint32_t dataPointId;
+        /** @brief Value to validate and commit. */
         const T &value;
     };
 
+    /** @brief Deduction guide for DatapointUpdate. */
     template<typename T>
     DatapointUpdate(uint32_t, const T &) -> DatapointUpdate<T>;
 #endif
 
+    /** @brief Size information for a group datapoint mapping. */
     template<typename Mapping>
     struct DataPointSize;
 
+    /**
+     * @brief Maps datapoints belonging to one group.
+     * @tparam GroupInfo Group metadata type.
+     * @tparam Datapoints Datapoint objects in the group.
+     */
     template<typename GroupInfo, typename... Datapoints>
     struct GroupDataPointMapping
     {
+        /** @brief Tuple type holding references to mapped datapoints. */
         using ArgsT = std::tuple<Datapoints &...>;
+        /** @brief References to the mapped datapoint objects. */
         ArgsT datapoints;
+        /** @brief Reference to the group's metadata. */
         GroupInfo &group;
 
+        /** @brief Default construction. */
         consteval GroupDataPointMapping() = default;
 
+        /** @brief Constructs a mapping for a group and its datapoints.
+         *  @param inputGroup Group metadata.
+         *  @param dps Datapoint objects.
+         */
         consteval explicit GroupDataPointMapping(GroupInfo &inputGroup, Datapoints &...dps) : datapoints(dps...), group(inputGroup)
         {}
 
+        /** @brief Prints datapoint names and IDs when formatted output support is enabled. */
         void printDatapoints() const
         {
 #ifdef USE_FMT
@@ -51,6 +72,12 @@ namespace DataLayer
 #endif
         }
 
+        /** @brief Writes a value through a matching datapoint ID.
+         *  @tparam T Value type.
+         *  @param dataPointId Current or legacy datapoint ID.
+         *  @param value Value to validate and store.
+         *  @return Success and range-check information.
+         */
         template<typename T>
         [[nodiscard]] constexpr Detail::CheckResult setDatapoint(uint32_t dataPointId, const T &value) const
         {
@@ -61,6 +88,12 @@ namespace DataLayer
             return result;
         }
 
+        /** @brief Reads a value through a matching datapoint ID.
+         *  @tparam T Requested value type.
+         *  @param dataPointId Current or legacy datapoint ID.
+         *  @param value Destination populated when the ID and type match.
+         *  @return true if a readable matching datapoint supplied the value.
+         */
         template<typename T>
         [[nodiscard]] constexpr bool getDatapoint(uint32_t dataPointId, T &value) const
         {
@@ -77,6 +110,11 @@ namespace DataLayer
 
 #ifdef USE_TRANSACTIONAL_UPDATES
 
+        /** @brief Validates and commits multiple datapoint writes atomically.
+         *  @tparam Updates DatapointUpdate types.
+         *  @param updates Datapoint ID/value pairs to apply.
+         *  @return Success and range-check information; failures leave datapoints unchanged.
+         */
         template<typename... Updates>
             requires(sizeof...(Updates) > 0)
         [[nodiscard]] constexpr Detail::CheckResult setDatapointsAtomically(const Updates &...updates) const
@@ -106,24 +144,42 @@ namespace DataLayer
 
 #ifdef USE_FILE_PERSISTENCE
 
+        /** @brief Serializes the group and its datapoints to a file.
+         *  @param path Destination file path.
+         *  @return Serialization status.
+         */
         [[nodiscard]] SerializationStatus serializeGroup(const std::filesystem::path &path) const
         {
             Serialization value(group.version, group.baseId, path, datapoints);
             return tracePersistence(value.write());
         }
 
+        /** @brief Deserializes a group and its datapoints from a file.
+         *  @param path Source file path.
+         *  @return Deserialization status.
+         */
         [[nodiscard]] SerializationStatus deserializeGroup(const std::filesystem::path &path) const
         {
             Deserialization value(group.version, group.baseId, path, datapoints, group.allowUpgrade);
             return tracePersistence(value.read());
         }
 
+        /** @brief Serializes the group through a caller-owned storage backend.
+         *  @tparam Backend Storage backend type satisfying Persistence::StorageBackend.
+         *  @param backend Backend to receive serialized bytes.
+         *  @return Serialization status.
+         */
         template<DataLayer::Persistence::StorageBackend Backend>
         [[nodiscard]] SerializationStatus serializeGroup(Backend &backend) const
         {
             return tracePersistence(DataLayer::Persistence::serialize(backend, group.version, group.baseId, datapoints));
         }
 
+        /** @brief Deserializes the group through a caller-owned storage backend.
+         *  @tparam Backend Storage backend type satisfying Persistence::StorageBackend.
+         *  @param backend Backend providing serialized bytes.
+         *  @return Deserialization status.
+         */
         template<DataLayer::Persistence::StorageBackend Backend>
         [[nodiscard]] SerializationStatus deserializeGroup(const Backend &backend) const
         {
@@ -257,10 +313,16 @@ namespace DataLayer
         }
     };
 
+    /** @brief Size information for a group datapoint mapping.
+     *  @tparam GroupInfo Group metadata type.
+     *  @tparam Datapoints Mapped datapoint types.
+     */
     template<typename GroupInfo, typename... Datapoints>
     struct DataPointSize<GroupDataPointMapping<GroupInfo, Datapoints...>>
     {
+        /** @brief Sum of the mapped datapoint object sizes. */
         static constexpr std::size_t objectBytes = (sizeof(Datapoints) + ... + 0U);
+        /** @brief Sum of the mapped datapoint value payload sizes. */
         static constexpr std::size_t payloadBytes = (sizeof(typename Datapoints::ValueType) + ... + 0U);
     };
 }// namespace DataLayer

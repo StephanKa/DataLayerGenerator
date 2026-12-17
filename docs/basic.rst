@@ -105,7 +105,7 @@ GroupInfo
 DataPoint
 ~~~~~~~~~
 
-.. doxygenstruct:: DataLayer::DataPoint
+.. doxygenclass:: DataLayer::DataPoint
    :members:
 
 GroupDataPointMapping

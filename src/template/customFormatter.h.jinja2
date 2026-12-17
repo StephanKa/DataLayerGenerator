@@ -1,10 +1,25 @@
 #pragma once
+/** @file
+ * @brief fmt formatters for generated model types.
+ */
 {%- for struct in struct_types %}
 
+/** @brief Format a generated structure using fmt. */
 template<> struct fmt::formatter<{{ struct }}>
 {
+    /** @brief Accept the format context without parsing options.
+     * @tparam ParseContext fmt parse context type.
+     * @param ctx Parse context.
+     * @return Iterator to the beginning of the format specification.
+     */
     template<typename ParseContext> constexpr auto parse(ParseContext &ctx) { return ctx.begin(); }
 
+    /** @brief Write the structure fields to the format context.
+     * @tparam FormatContext fmt output context type.
+     * @param value Structure to format.
+     * @param ctx Output context.
+     * @return Iterator past the formatted output.
+     */
     template<typename FormatContext> auto format(const {{ struct }}& value, FormatContext &ctx) const
     {
         return format_to(ctx.out(), "{% for item in struct_types[struct] %} {{ item.name }} = {}{% endfor %}"{% for item in struct_types[struct] %}, value.{{ item.name }}{% endfor %});
@@ -13,10 +28,22 @@ template<> struct fmt::formatter<{{ struct }}>
 {%- endfor %}
 
 {%- for enum in enums %}
+/** @brief Format a generated enumeration using fmt. */
 template<> struct fmt::formatter<{{ enum.name }}>
 {
+    /** @brief Accept the format context without parsing options.
+     * @tparam ParseContext fmt parse context type.
+     * @param ctx Parse context.
+     * @return Iterator to the beginning of the format specification.
+     */
     template<typename ParseContext> constexpr auto parse(ParseContext &ctx) { return ctx.begin(); }
 
+    /** @brief Write the enumeration name to the format context.
+     * @tparam FormatContext fmt output context type.
+     * @param value Enumeration value to format.
+     * @param ctx Output context.
+     * @return Iterator past the formatted output.
+     */
     template<typename FormatContext> auto format(const {{ enum.name }}& value, FormatContext &ctx) const
     {
         switch(value)

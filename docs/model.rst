@@ -55,10 +55,10 @@ Defines one or more **groups**.  Each datapoint belongs to exactly one group.  A
    * - ``description``
      - No
      - Human-readable description (informational only).
-  * - ``maxPayloadBytes``
-    - No
-    - Non-negative portable payload-RAM budget for this group. The generated header asserts the
-     sum of its datapoint value sizes does not exceed this limit.
+   * - ``maxPayloadBytes``
+     - No
+     - Non-negative portable payload-RAM budget for this group. The generated header asserts the
+       sum of its datapoint value sizes does not exceed this limit.
 
 Memory Budgets
 --------------
@@ -230,6 +230,12 @@ return value: it registers one existing allocation-free observer per input and c
 observer capacity is already exhausted. Input writes only mark the processor dirty;
 ``processIfChanged()`` invokes the application function once and returns ``true`` when work ran.
 
+Semantic validation rejects processors with duplicate or invalid C++ names/functions, unknown or
+duplicated datapoint references, a datapoint used as both input and output, WRITE_ONLY inputs,
+READ_ONLY outputs, unsupported execution modes, and cycles in the output-to-input dependency graph.
+The focused ``test/python/testProcessorValidator.py`` suite covers the default execution mode,
+on-change declarations, access violations, and cycle rejection.
+
 .. code-block:: cpp
 
    void DataLayer::Ipo::Application::updateTemperatureControl() noexcept
@@ -320,16 +326,16 @@ Defines custom **enum types**.  Two modes:
      ]
    }
 
-  For every generated enum ``Example``, the generated header also declares an ``inline constexpr``
-  ``std::array`` named ``ExampleRange``. It contains the declared enumerators in generated order and
-  can be iterated directly. This includes explicitly assigned, non-consecutive values:
+For every generated enum ``Example``, the generated header also declares a ``constexpr``
+``std::array`` named ``ExampleRange``. It contains the declared enumerators in generated order and
+can be iterated directly. This includes explicitly assigned, non-consecutive values:
 
-  .. code-block:: cpp
+.. code-block:: cpp
 
-     for (const auto status : StatusRange)
-     {
-       // Use status.
-     }
+   for (const auto status : StatusRange)
+   {
+     // Use status.
+   }
 
 types.json
 ----------
@@ -433,5 +439,3 @@ YAML Support
 All model files can be written in YAML instead of JSON.  The generator accepts any mix of ``.json``
 and ``.yaml`` / ``.yml`` files in the model directory.  Use ``--convert`` to convert an existing JSON
 model to YAML.
-</content>
-</invoke>

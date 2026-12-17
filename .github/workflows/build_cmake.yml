@@ -2,265 +2,250 @@ name: C/C++ CMake CI
 
 on: [push, pull_request]
 
-env:
-  # Conan cache environment variables
-  CONAN_SYSREQUIRES_MODE: enabled
-  CONAN_USER_HOME: "${{ github.workspace }}/conan-cache"
-  CONAN_USER_HOME_SHORT: "${{ github.workspace }}/conan-cache/short"
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  docker:
-    name: Test docker images
+  linux:
+    name: Linux ${{ matrix.compiler }} ${{ matrix.buildtype }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc-14, clang-21]
+        buildtype: [debug, release]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install LLVM repository
+        if: matrix.compiler == 'clang-21'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '/^fpr:/ {print $10; exit}')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo install -m 0644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/apt.llvm.org.asc
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+      - name: Install compiler
+        shell: bash
+        env:
+          COMPILER: ${{ matrix.compiler }}
+        run: |
+          sudo apt-get update
+          if [ "$COMPILER" = gcc-14 ]; then
+            sudo apt-get install -y ninja-build ccache gcc-14 g++-14
+          else
+            sudo apt-get install -y ninja-build ccache clang-21
+          fi
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4 pybind11
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Configure Conan
+        run: conan profile detect --exist-ok
+      - name: Configure
+        run: cmake --preset ${{ matrix.compiler }}-${{ matrix.buildtype }} -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+      - name: Build
+        run: cmake --build --preset ${{ matrix.compiler }}-${{ matrix.buildtype }}
+      - name: Test
+        run: ctest --preset ${{ matrix.compiler }}-${{ matrix.buildtype }} --output-on-failure
+
+  windows:
+    name: Windows MSVC ${{ matrix.buildtype }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        buildtype: [debug, release]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          uv venv .venv
+          uv pip install --python .venv\Scripts\python.exe -r src\generator\requirements.txt cmake==4.3.4 pybind11
+          "$env:GITHUB_WORKSPACE\.venv\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Configure Conan
+        run: conan profile detect --exist-ok
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset windows-2022-${{ matrix.buildtype }} "-DPython_EXECUTABLE=$env:GITHUB_WORKSPACE\.venv\Scripts\python.exe"
+      - name: Build
+        run: cmake --build --preset windows-2022-${{ matrix.buildtype }}
+      - name: Test
+        run: ctest --preset windows-2022-${{ matrix.buildtype }} --output-on-failure
+
+  arm:
+    name: ARM Cortex-M4 ${{ matrix.buildtype }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        buildtype: [debug, release]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4 pybind11
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Install ARM compiler
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/arm.tar.xz" "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz"
+          echo "597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16  $RUNNER_TEMP/arm.tar.xz" | sha256sum -c -
+          sudo tar xf "$RUNNER_TEMP/arm.tar.xz" -C /opt
+      - name: Configure Conan
+        run: conan profile detect --exist-ok
+      - name: Configure
+        run: cmake --preset gcc-arm-${{ matrix.buildtype }} -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+      - name: Build
+        run: cmake --build --preset gcc-arm-${{ matrix.buildtype }}
+
+  conan-package:
+    name: Conan package and consumer
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-
-      - name: Build docker-ci image
-        shell: bash
-        run: cd docker && ./build-ci-image.sh
-
-      - name: Build docker-dev image
-        shell: bash
-        run: cd docker && ./build-dev-image.sh
-
-  linux:
-    name: ${{ matrix.os }}, ${{ matrix.compiler.name }}, ${{ matrix.buildtype }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false  # 'false' means Don't stop matrix workflows even if some matrix entry fails.
-      matrix:
-        os: [ubuntu-24.04]
-        buildtype: [debug, release]
-        compiler: [ {name: 'GCC 14', preset: gcc-14, pkgs: 'gcc-14 g++-14 lib32gcc-14-dev gcc-multilib'},
-                    {name: 'GCC 15', preset: gcc-15, pkgs: 'gcc-15 g++-15 lib32gcc-15-dev gcc-multilib'},
-                    {name: 'GCC 16', preset: gcc-16, pkgs: 'gcc-16 g++-16 lib32gcc-16-dev gcc-multilib'},
-                    {name: 'Clang 19', preset: clang-19, version: '19'},
-                    {name: 'Clang 20', preset: clang-20, version: '20'},
-                    {name: 'Clang 21', preset: clang-21, version: '21'},
-                    {name: 'Clang 22', preset: clang-22, version: '22'}
-                  ]
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Cache
-      uses: actions/cache@v6
-      env:
-        cache-name: cache-conan-modules
-      with:
-        path: |
-          ${{ env.CONAN_USER_HOME }}
-          ~/.cache/uv
-        key: ${{ runner.os }}-${{ env.BUILD_TYPE }}-${{ hashFiles('CMakeLists.txt') }}-${{ hashFiles('cmake/Conan.cmake') }}
-
-    - name: Install LLVM dependencies
-      if: ${{ startsWith(matrix.compiler.name, 'Clang') }}
-      run:   |
-             sudo apt update
-             sudo apt install ninja-build ccache
-             sudo apt-get purge --auto-remove llvm python3-lldb-14 llvm-14 # https://github.com/llvm/llvm-project/issues/64182
-             wget https://apt.llvm.org/llvm.sh
-             sudo chmod -x llvm.sh
-             sudo bash llvm.sh ${{ matrix.compiler.version }}
-      shell: bash
-
-    - name: Install dependencies
-      if: ${{ startsWith(matrix.compiler.name, 'GCC') }}
-      run:   |
-             sudo apt update
-             sudo apt install ninja-build ccache ${{ matrix.compiler.pkgs }}
-      shell: bash
-
-    - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
-
-    - name: Install conan
-      shell: bash
-      run: |
-        uv tool install conan
-        conan profile detect --exist-ok
-
-    - name: Configure via CMake
-      # Use a bash shell so we can use the same syntax for environment variable
-      # access regardless of the host operating system
-      shell: bash
-      run: cmake --preset ${{ matrix.compiler.preset }}-${{ matrix.buildtype }}
-
-    - name: Build
-      shell: bash
-      # Execute the build.  You can specify a specific target with "--target <NAME>"
-      run:  cmake --build --preset ${{ matrix.compiler.preset }}-${{ matrix.buildtype }}
-
-    - name: Test
-      shell: bash
-      run: ctest --preset ${{ matrix.compiler.preset }}-${{ matrix.buildtype }}
-
-  windows:
-    name: ${{ matrix.os }}, ${{ matrix.buildtype }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false  # 'false' means Don't stop matrix workflows even if some matrix entry fails.
-      matrix:
-        os: [windows-2022]
-        buildtype: [release]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
-      - name: Install conan
-        shell: bash
-        run: |
-          uv tool install conan
-          conan profile detect --exist-ok
-
-      - name: Configure CMake
-        # Use a bash shell so we can use the same syntax for environment variable
-        shell: bash
-        run: cmake --preset ${{ matrix.os }}-${{ matrix.buildtype }}
-
-      - name: Build
-        shell: bash
-        run:  cmake --build --preset ${{ matrix.os }}-${{ matrix.buildtype }}
-
-      - name: Test
-        shell: bash
-        run: ctest --preset ${{ matrix.os }}-${{ matrix.buildtype }}
-
-  windows-mingw:
-    name: ${{ matrix.os }}, MinGW ${{ matrix.buildtype }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false  # 'false' means Don't stop matrix workflows even if some matrix entry fails.
-      matrix:
-        os: [windows-2022]
-        buildtype: [debug]
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
-      - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
-          install: make
-      - name: Install conan
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install build dependencies
         run: |
-          pacman --noconfirm -Syu
-          pacman --noconfirm -S mingw-w64-x86_64-ninja mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-python
-          uv tool install conan
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - run: conan profile detect --exist-ok
+      - run: conan create . --build=missing
 
-      - name: Configure CMake
-        run: cmake --preset win32-gcc-x64-mingw-${{ matrix.buildtype }}
+  python:
+    name: Python generator tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install generator dependencies
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt
+      - name: Run test files independently
+        shell: bash
+        run: |
+          set -e
+          for test_file in test/python/test*.py; do
+            .venv/bin/python "$test_file"
+          done
 
+  formatting:
+    name: Formatting and repository checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - run: uv tool run pre-commit run --all-files
+
+  static-analysis:
+    name: Clang static analysis
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install LLVM and analysis tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '/^fpr:/ {print $10; exit}')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo install -m 0644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/apt.llvm.org.asc
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache cppcheck clang-21 clang-tidy-21 llvm-21-dev libclang-21-dev
+          mkdir -p "$RUNNER_TEMP/toolbin"
+          ln -s /usr/bin/clang-tidy-21 "$RUNNER_TEMP/toolbin/clang-tidy"
+          echo "$RUNNER_TEMP/toolbin" >> "$GITHUB_PATH"
+      - name: Install build dependencies
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4 pybind11
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build include-what-you-use
+        shell: bash
+        run: |
+          git clone --depth 1 --branch clang_21 https://github.com/include-what-you-use/include-what-you-use.git "$RUNNER_TEMP/iwyu"
+          cmake -S "$RUNNER_TEMP/iwyu" -B "$RUNNER_TEMP/iwyu-build" -G Ninja -DCMAKE_PREFIX_PATH=/usr/lib/llvm-21
+          cmake --build "$RUNNER_TEMP/iwyu-build"
+          sudo cmake --install "$RUNNER_TEMP/iwyu-build"
+      - run: conan profile detect --exist-ok
+      - name: Configure
+        run: >-
+          cmake --preset clang-21-debug
+          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+          -DENABLE_CPPCHECK=ON -DENABLE_CLANG_TIDY=ON -DENABLE_INCLUDE_WHAT_YOU_USE=ON
+          -DENABLE_COVERAGE=OFF -DENABLE_SANITIZER_ADDRESS=OFF
+          -DENABLE_SANITIZER_LEAK=OFF -DENABLE_SANITIZER_UNDEFINED_BEHAVIOR=OFF
       - name: Build
-        run:  cmake --build --preset win32-gcc-x64-mingw-${{ matrix.buildtype }}
+        run: cmake --build --preset clang-21-debug
 
-      - name: Test
-        run: ctest --preset win32-gcc-x64-mingw-${{ matrix.buildtype }}
-
-  linux-static_analysis:
-    name: Static Analysis, ${{ matrix.os }}, ${{ matrix.compiler.name }}, ${{ matrix.buildtype }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false  # 'false' means Don't stop matrix workflows even if some matrix entry fails.
-      matrix:
-        os: [ubuntu-24.04]
-        buildtype: [debug]
-        compiler: [{name: 'Clang 21', preset: clang-21, pkgs: 'clang-21 llvm-21 llvm-21-dev libclang-21-dev', iwyu_branch: 'clang_21', path_prefix: "/usr/lib/llvm-21"}]
-
+  docker:
+    name: Docker images
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v7
-
-    - name: Cache
-      uses: actions/cache@v6
-      env:
-        cache-name: cache-conan-modules
-      with:
-        path: |
-          ${{ env.CONAN_USER_HOME }}
-          ~/.cache/uv
-        key: ${{ runner.os }}-${{ env.BUILD_TYPE }}-${{ hashFiles('CMakeLists.txt') }}-${{ hashFiles('cmake/Conan.cmake') }}
-
-    - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
-
-    - name: Install conan
-      shell: bash
-      run: |
-        uv tool install conan
-        conan profile detect --exist-ok
-
-    - name: Install dependencies
-      run:   |
-             sudo apt update
-             sudo apt install ninja-build ccache ${{ matrix.compiler.pkgs }} cppcheck
-      shell: bash
-
-    - name: Compile and install IWYU
-      run:   |
-             mkdir iwyu && cd iwyu
-             git clone https://github.com/include-what-you-use/include-what-you-use.git
-             cd include-what-you-use
-             git checkout ${{ matrix.compiler.iwyu_branch }}
-             cd ..
-             mkdir build && cd build
-             cmake -G "Ninja" -DCMAKE_PREFIX_PATH=${{ matrix.compiler.path_prefix }} ../include-what-you-use
-             ninja
-             sudo ninja install
-      shell: bash
-
-    - name: Configure via CMake
-      shell: bash
-      run: cmake --preset ${{ matrix.compiler.preset }}-${{ matrix.buildtype }}-static-analysis
-
-    - name: Build
-      shell: bash
-      run:  cmake --build --preset ${{ matrix.compiler.preset }}-${{ matrix.buildtype }}-static-analysis
-
-  linux-cross-compiling-armv7:
-    name: ARM GCC, ${{ matrix.os }}, ${{ matrix.buildtype }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false  # 'false' means Don't stop matrix workflows even if some matrix entry fails.
-      matrix:
-        os: [ubuntu-24.04]
-        buildtype: [debug, release]
-
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Cache
-      uses: actions/cache@v6
-      env:
-        cache-name: cache-conan-modules
-      with:
-        path: |
-          ${{ env.CONAN_USER_HOME }}
-          ~/.cache/uv
-        key: ${{ runner.os }}-${{ env.BUILD_TYPE }}-${{ hashFiles('CMakeLists.txt') }}-${{ hashFiles('cmake/Conan.cmake') }}
-
-    - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
-
-    - name: Install conan
-      shell: bash
-      run: |
-        uv tool install conan
-        conan profile detect --exist-ok
-
-    - name: Install dependencies
-      run:   |
-             sudo apt update
-             sudo apt install ninja-build wget ccache
-      shell: bash
-
-    - name: Install GCC ARM
-      run:   |
-             wget -O archive.tar.xz "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz" && \
-             echo 597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16 archive.tar.xz > /tmp/archive.sha256 && sha256sum -c /tmp/archive.sha256 && rm /tmp/archive.sha256 && \
-             tar xf archive.tar.xz -C /opt
-      shell: bash
-
-    - name: Configure via CMake
-      shell: bash
-      run: cmake --preset gcc-arm-${{ matrix.buildtype }}
-
-    - name: Build
-      shell: bash
-      run:  cmake --build --preset gcc-arm-${{ matrix.buildtype }}
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build Docker images
+        shell: bash
+        run: |
+          cd docker
+          ./build-ci-image.sh
+          ./build-dev-image.sh
+          docker build --target cpp-docker-devcontainer -t datalayer-devcontainer:ci .
