@@ -1,12 +1,16 @@
 """Run a local browser UI for authoring DataLayerGenerator models."""
 import argparse
 import copy
+import io
 import json
+import lzma
 import os
+import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Request, jsonify, render_template, request, send_file
 from jinja2 import Environment, FileSystemLoader
 from jsonschema import ValidationError
 
@@ -34,6 +38,7 @@ SECTION_FILENAMES = {
     'Types': 'types.json',
 }
 SECTIONS = tuple(SECTION_FILENAMES)
+MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 BASE_TYPE_SIZES = {
     'bool': 1,
     'uint8_t': 1,
@@ -66,6 +71,17 @@ MODEL_VALIDATION_ERRORS = (
 )
 
 
+class EditorRequest(Request):
+    """Limit ZIP uploads without restricting other editor requests."""
+
+    @property
+    def max_content_length(self):
+        """Return the archive limit for imports and Flask's configured limit otherwise."""
+        if self.path == '/api/import':
+            return MAX_ARCHIVE_BYTES + 1024 * 1024
+        return super().max_content_length
+
+
 def get_arguments():
     """Return command-line arguments for the local editor."""
     parser = argparse.ArgumentParser(description='Open a local browser UI for a DataLayerGenerator model.')
@@ -82,8 +98,10 @@ def normalize_model(model):
     if not isinstance(model, dict):
         raise ValueError('The model must be a JSON object.')
     normalized = {section: model.get(section, []) for section in SECTIONS}
-    for section, value in normalized.items():
-        if not isinstance(value, list):
+    if 'SchemaVersion' in model:
+        normalized['SchemaVersion'] = model['SchemaVersion']
+    for section in SECTIONS:
+        if not isinstance(normalized[section], list):
             raise ValueError(f'{section} must be an array.')
     return normalized
 
@@ -97,6 +115,8 @@ def validated_sections(model, schema):
     groups = group_validator(candidate['Groups'])
     structs, struct_names = struct_validator(candidate['Structs'])
     data_points = data_point_validator(candidate['Datapoints'], struct_names, enums, types)
+    generator_module.validate_group_references(data_points, groups)
+    create_perfect_hash(data_points, groups)
     processors = processor_validator(candidate['Processors'], data_points)
     return candidate, enums, types, groups, structs, data_points, processors
 
@@ -128,6 +148,7 @@ def load_model(model_dir):
 def validate_model_layout(model_dir):
     """Reject input layouts that canonical JSON output could duplicate on a later load."""
     canonical_files = {model_dir / filename for filename in SECTION_FILENAMES.values()}
+    canonical_files.add(model_dir / 'model.json')
     input_files = set()
     for pattern in ('*.json', '*.yaml', '*.yml'):
         input_files.update(model_dir.rglob(pattern))
@@ -136,6 +157,12 @@ def validate_model_layout(model_dir):
         formatted_files = ', '.join(str(file.relative_to(model_dir)) for file in unsupported_files)
         raise ValueError('The model editor supports canonical JSON files only: '
                          f'{", ".join(SECTION_FILENAMES.values())}. Unsupported input: {formatted_files}')
+    metadata_file = model_dir / 'model.json'
+    if metadata_file.exists():
+        with metadata_file.open(encoding='utf-8') as file:
+            metadata = json.load(file)
+        if not isinstance(metadata, dict) or set(metadata) != {'SchemaVersion'}:
+            raise ValueError('The editor requires model.json to contain only SchemaVersion.')
 
 
 def write_model(model_dir, model):
@@ -147,6 +174,51 @@ def write_model(model_dir, model):
             json.dump({section: model[section]}, file, indent=2)
             file.write('\n')
         os.replace(temporary, destination)
+    destination = model_dir / 'model.json'
+    if 'SchemaVersion' in model:
+        temporary = destination.with_suffix('.json.tmp')
+        with temporary.open('w', encoding='utf-8', newline='\n') as file:
+            json.dump({'SchemaVersion': model['SchemaVersion']}, file, indent=2)
+            file.write('\n')
+        os.replace(temporary, destination)
+    elif destination.exists():
+        destination.unlink()
+
+
+def read_model_archive(stream):
+    """Read canonical model JSON from a bounded ZIP without extracting files."""
+    filenames = {filename: section for section, filename in SECTION_FILENAMES.items()}
+    filenames['model.json'] = 'SchemaVersion'
+    model = {}
+    with zipfile.ZipFile(stream) as archive:
+        entries = archive.infolist()
+        if not entries or sum(entry.file_size for entry in entries) > MAX_ARCHIVE_BYTES:
+            raise ValueError('The archive is empty or exceeds the model size limit.')
+        seen = set()
+        for entry in entries:
+            if entry.filename not in filenames or entry.filename in seen or entry.flag_bits & 1:
+                raise ValueError(f'Unsupported or duplicate archive entry: {entry.filename}')
+            seen.add(entry.filename)
+            section = filenames[entry.filename]
+            content = json.loads(archive.read(entry).decode('utf-8'))
+            if not isinstance(content, dict) or set(content) != {section}:
+                raise ValueError(f'{entry.filename} must contain only {section}.')
+            model[section] = content[section]
+        if not any(section in model for section in SECTIONS):
+            raise ValueError('The archive must contain at least one canonical section file.')
+    return normalize_model(model)
+
+
+def create_model_archive(model):
+    """Serialize a model to canonical JSON entries in a ZIP."""
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for section, filename in SECTION_FILENAMES.items():
+            archive.writestr(filename, json.dumps({section: model[section]}, indent=2) + '\n')
+        if 'SchemaVersion' in model:
+            archive.writestr('model.json', json.dumps({'SchemaVersion': model['SchemaVersion']}, indent=2) + '\n')
+    stream.seek(0)
+    return stream
 
 
 def parse_base_id(base_id):
@@ -311,6 +383,7 @@ def render_header_preview(model, schema):
 def create_app(model_dir, schema_dir):
     """Create the local Flask application for a single model directory."""
     app = Flask(__name__)
+    app.request_class = EditorRequest
     app.config['MODEL_DIR'] = Path(model_dir).resolve()
     app.config['SCHEMA_PATH'] = Path(schema_dir).resolve() / 'schema.json'
     if not app.config['MODEL_DIR'].is_dir():
@@ -318,6 +391,12 @@ def create_app(model_dir, schema_dir):
     validate_model_layout(app.config['MODEL_DIR'])
     with app.config['SCHEMA_PATH'].open(encoding='utf-8') as file:
         app.config['SCHEMA'] = json.load(file)
+    load_model(app.config['MODEL_DIR'])
+
+    @app.errorhandler(413)
+    def request_too_large(_error):
+        """Report oversized imports in the same format as other editor errors."""
+        return jsonify({'valid': False, 'error': 'The uploaded model exceeds the size limit.'}), 413
 
     @app.get('/')
     def index():
@@ -332,7 +411,11 @@ def create_app(model_dir, schema_dir):
     @app.get('/api/model')
     def get_model():
         """Return the merged model and editor metadata."""
-        model = normalize_model(load_model(app.config['MODEL_DIR']))
+        try:
+            model = normalize_model(load_model(app.config['MODEL_DIR']))
+            validate_json(model, app.config['SCHEMA'])
+        except MODEL_VALIDATION_ERRORS as error:
+            return jsonify({'valid': False, 'error': str(error)}), 400
         return jsonify({'model': model, 'metadata': model_metadata(model),
                         'validation': validate_model(model, app.config['SCHEMA'])})
 
@@ -354,6 +437,10 @@ def create_app(model_dir, schema_dir):
             model = normalize_model(payload.get('model'))
         except ValueError as error:
             return jsonify({'error': str(error)}), 400
+        try:
+            validate_json(model, app.config['SCHEMA'])
+        except ValidationError as error:
+            return jsonify({'metadata': None, 'validation': {'valid': False, 'error': str(error)}})
         return jsonify({'metadata': model_metadata(model), 'validation': validate_model(model, app.config['SCHEMA'])})
 
     @app.post('/api/preview')
@@ -373,6 +460,33 @@ def create_app(model_dir, schema_dir):
             return jsonify({'valid': False, 'error': str(error)}), 400
         return jsonify({'valid': True, 'header': header})
 
+    @app.post('/api/import')
+    def import_model():
+        """Validate a canonical ZIP and return its model without writing files."""
+        upload = request.files.get('file')
+        if upload is None:
+            return jsonify({'valid': False, 'error': 'Choose a ZIP archive to import.'}), 400
+        try:
+            model = read_model_archive(upload.stream)
+            validation = validate_model(model, app.config['SCHEMA'])
+        except (ValueError, UnicodeDecodeError, zipfile.BadZipFile, NotImplementedError,
+                zlib.error, lzma.LZMAError, EOFError) as error:
+            return jsonify({'valid': False, 'error': str(error)}), 400
+        if not validation['valid']:
+            return jsonify(validation), 400
+        return jsonify({'model': model, 'metadata': model_metadata(model), 'validation': validation})
+
+    @app.post('/api/export')
+    def export_model():
+        """Return the current in-memory model as a canonical ZIP."""
+        payload = request.get_json(silent=True) or {}
+        try:
+            model = normalize_model(payload.get('model'))
+        except ValueError as error:
+            return jsonify({'valid': False, 'error': str(error)}), 400
+        return send_file(create_model_archive(model), mimetype='application/zip',
+                         as_attachment=True, download_name='model.zip')
+
     @app.put('/api/model')
     def save_model():
         """Validate and persist a complete model submitted by the editor."""
@@ -384,6 +498,11 @@ def create_app(model_dir, schema_dir):
         validation = validate_model(model, app.config['SCHEMA'])
         if not validation['valid']:
             return jsonify(validation), 400
+        try:
+            validate_model_layout(app.config['MODEL_DIR'])
+            load_model(app.config['MODEL_DIR'])
+        except MODEL_VALIDATION_ERRORS as error:
+            return jsonify({'valid': False, 'error': str(error)}), 400
         write_model(app.config['MODEL_DIR'], model)
         return jsonify({'valid': True, 'metadata': model_metadata(model), 'validation': validation})
 

@@ -175,7 +175,12 @@ browser UI. It uses the installed generator requirements and binds to `127.0.0.1
 
 Open `http://127.0.0.1:5000`. Use `--port <port>` to select another port. The editor accepts and
 writes only the canonical JSON layout: `groups.json`, `datapoints.json`, `structs.json`,
-`enums.json`, and `types.json`. Use the generator directly for YAML or custom split-file models.
+`enums.json`, `types.json`, `processors.json`, and optional schema metadata in `model.json`.
+Use the generator directly for YAML or custom split-file models.
+
+The editor supports a 100-edit in-memory undo/redo history, live validation, and ZIP import/export.
+Imports replace the unsaved model only after validation; use Save to write the files. Exports contain
+the current model, including unsaved edits. Unversioned models remain unversioned when saved.
 
 Run the focused editor API tests with:
 

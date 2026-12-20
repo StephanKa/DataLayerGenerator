@@ -93,9 +93,9 @@ def enum_validator(enum_data):
         if temp_enum['type'] not in BASE_TYPES:
             raise EnumException(f"Enum type '{temp_enum['type']}' is not supported")
         if 'autoId' in temp_enum:
-            if temp_enum['autoId'] and len(temp_enum['values']) > 0 and not isinstance(temp_enum['values'][0], str):
+            if temp_enum['autoId'] and any(not isinstance(value, str) for value in temp_enum['values']):
                 raise EnumException('Enum autoId is true but values are not string only')
-            elif not temp_enum['autoId'] and len(temp_enum['values']) > 0 and isinstance(temp_enum['values'][0], str):
+            elif not temp_enum['autoId'] and any(isinstance(value, str) for value in temp_enum['values']):
                 raise EnumException('Enum autoId is false defined but values are string only')
         if 'autoId' not in temp_enum or not temp_enum['autoId']:
             for index, temp_values in enumerate(temp_enum['values']):

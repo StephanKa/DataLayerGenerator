@@ -3,10 +3,13 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "SchemaVersion": {
+      "type": "integer",
+      "enum": [1]
+    },
     "Enums": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": {
@@ -17,11 +20,17 @@
             },
             "values": {
               "type": "array",
-              "items": [
-                {
-                  "type": "string"
-                }
-              ]
+              "items": {
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": { "type": "integer" }
+                  }
+                ]
+              }
             },
             "autoId": {
               "type": "boolean"
@@ -33,13 +42,11 @@
             "values",
             "autoId"
           ]
-        }
-      ]
+      }
     },
     "Groups": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": {
@@ -77,33 +84,35 @@
             "baseId",
             "version"
           ]
-        }
-      ]
+      }
     },
     "Structs": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string"
             },
             "parameter": {
-              "type": "array"
+              "type": "array",
+              "items": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": { "type": "string" }
+              }
             }
           },
           "required": [
             "name",
             "parameter"
           ]
-        }
-      ]
+      }
     },
     "Datapoints": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": {
@@ -136,13 +145,11 @@
             "access",
             "version"
           ]
-        }
-      ]
+      }
     },
     "Processors": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
@@ -152,13 +159,11 @@
             "execution": { "type": "string", "enum": ["manual", "on_change"] }
           },
           "required": ["name", "function", "inputs", "outputs"]
-        }
-      ]
+      }
     },
     "Types": {
       "type": "array",
-      "items": [
-        {
+      "items": {
           "type": "object",
           "properties": {
             "name": {
@@ -189,8 +194,7 @@
             "name",
             "type"
           ]
-        }
-      ]
+      }
     }
   },
   "required": [

@@ -3,8 +3,33 @@ Model File Reference
 
 The data model is described in JSON (or YAML) files placed in a single directory.  All files in the
 directory are merged before validation, so you can split the model across as many files as you like.
-Only the top-level keys ``Groups``, ``Datapoints``, ``Processors``, ``Structs``, ``Enums``, and ``Types`` are
-recognised.
+The section keys are ``Groups``, ``Datapoints``, ``Processors``, ``Structs``, ``Enums``, and ``Types``.
+
+Schema Version And Migration
+----------------------------
+
+Versioned models declare the integer ``SchemaVersion`` in the root ``model.json``:
+
+.. code-block:: json
+
+   {"SchemaVersion": 1}
+
+Version 1 is supported. Unversioned models remain readable as legacy models; unsupported versions
+and version declarations in other files are rejected. This schema version is separate from the
+group and datapoint persistence versions. Validation checks every section entry, so malformed
+legacy entries previously skipped by the schema must be corrected before migration.
+
+To upgrade an unversioned model without changing it, copy its JSON and YAML inputs to a new or
+empty directory outside the source directory:
+
+.. code-block:: bash
+
+   python src/generator/migrate_model.py --model-dir path/to/legacy --out-dir path/to/upgraded
+
+The command validates the source, preserves input paths and formats, and adds version 1 metadata.
+If the legacy root ``model.json`` already contains model sections, those sections are retained.
+The editor requires a metadata-only ``model.json`` and canonical JSON section files; use the
+generator for other layouts. Saving a legacy model in the editor does not implicitly upgrade it.
 
 groups.json
 -----------

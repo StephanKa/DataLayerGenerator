@@ -34,29 +34,6 @@ Invocation
      --schema_dir   src/generator \
      --module_name  my_module        # optional pybind11 module name
 
-  Local Model Editor
-  ------------------
-
-  The optional local model editor provides a browser-based UI for managing groups, datapoints,
-  structs, enums, and alias types. It runs only on the local machine and writes the canonical JSON
-  section files after the full model passes schema and semantic validation. The editor requires this
-  canonical JSON-only layout: ``groups.json``, ``datapoints.json``, ``structs.json``, ``enums.json``,
-  and ``types.json``; use the code generator directly for custom split-file or YAML models.
-
-  .. code-block:: bash
-
-    python src/generator/model_editor.py --model-dir src/model
-
-  Open ``http://127.0.0.1:5000`` in a browser. Use ``--port`` to select a different port, or
-  ``--host`` to select a different network interface. The editor is included in
-  ``src/generator/requirements.txt`` through its Flask dependency.
-
-  The editor analyzes unsaved changes before they are written. Its analysis pane shows group ID
-  ranges and collisions, portable payload estimates against ``maxPayloadBytes``, configured
-  migrations, and navigable group/type/datapoint references. The existing migration and upgrade
-  fields can be edited directly in the Group and Datapoint forms. **Preview header** validates the
-  current model and renders ``datalayer.h`` in memory without creating generated output files.
-
 Arguments:
 
 .. list-table::
@@ -79,6 +56,28 @@ Arguments:
      - Convert JSON model files to YAML (Python ≥ 3.9: ``--convert`` / ``--no-convert``).
    * - ``--check``
      - Validate the model and print a JSON summary without writing generated files. Suitable for CI.
+
+Local Model Editor
+------------------
+
+The optional browser editor manages canonical JSON models. It accepts section files
+``groups.json``, ``datapoints.json``, ``structs.json``, ``enums.json``, ``types.json``,
+``processors.json``, and optional metadata-only ``model.json``. Use the generator directly for
+custom split-file or YAML models.
+
+.. code-block:: bash
+
+   python src/generator/model_editor.py --model-dir src/model
+
+Open ``http://127.0.0.1:5000``. The default binding is loopback; ``--host`` explicitly chooses
+another interface, and ``--port`` chooses the port. Flask is included in the generator requirements.
+
+The editor validates completed edits live and keeps up to 100 undo/redo snapshots in memory until
+reload. ZIP export includes the current unsaved model in canonical JSON files. ZIP import validates
+the archive before replacing unsaved state, and changes reach disk only after a validated Save.
+Imports are limited to 8 MiB uncompressed (9 MiB uploaded); legacy exports omit ``model.json``.
+Legacy models remain unversioned on Save. The analysis pane shows ID collisions, payload estimates,
+migrations and references; Preview header renders the validated header without writing output.
 
 Output Files
 ------------
@@ -106,6 +105,9 @@ All files are written under ``<out_dir>/generated/``:
        datapoint metadata, enums, structs, custom types, and their relationships.
    * - ``doc/overview.csv``
      - CSV listing all datapoints: ID, name, type, access, group, version.
+   * - ``doc/model.rst``
+     - Human-readable model reference with datapoints, access rights, and types. The project Sphinx
+       build also generates this reference for ``src/model``.
    * - ``doc/model-metadata.json``
      - Machine-readable catalog of groups, global datapoint IDs, legacy IDs, types, access, versions,
        enums, structs, aliases, model counts, and the model fingerprint.

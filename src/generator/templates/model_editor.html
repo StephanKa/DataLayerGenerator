@@ -31,6 +31,11 @@
           Preview header
         </button>
         <button id="validate-button" class="btn btn-outline-secondary btn-sm">Validate</button>
+        <button id="undo-button" class="btn btn-outline-secondary btn-sm" type="button" disabled>Undo</button>
+        <button id="redo-button" class="btn btn-outline-secondary btn-sm" type="button" disabled>Redo</button>
+        <button id="import-button" class="btn btn-outline-secondary btn-sm" type="button">Import ZIP</button>
+        <input id="import-file" type="file" accept=".zip,application/zip" hidden>
+        <button id="export-button" class="btn btn-outline-secondary btn-sm" type="button">Export ZIP</button>
         <button id="save-button" class="btn btn-primary btn-sm">Save model</button>
       </div>
     </div>
@@ -58,6 +63,10 @@
       </section>
       <aside class="col-lg-3">
         <div class="analysis-panel border">
+          <section class="analysis-section" aria-live="polite">
+            <h2 class="h6">Validation</h2>
+            <div id="validation-details" class="small">Loading model...</div>
+          </section>
           <div class="analysis-heading border-bottom">
             <h2 class="h6 mb-0">Model analysis</h2>
           </div>

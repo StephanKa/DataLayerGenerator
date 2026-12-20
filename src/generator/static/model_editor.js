@@ -39,6 +39,48 @@ let activeSection = 'Datapoints';
 let editingIndex = null;
 let itemModal;
 let previewModal;
+let undoHistory = [];
+let redoHistory = [];
+let modelRevision = 0;
+let validationTimer;
+
+function snapshot() {
+  return JSON.parse(JSON.stringify(model));
+}
+
+function recordEdit() {
+  undoHistory.push(snapshot());
+  if (undoHistory.length > 100) undoHistory.shift();
+  redoHistory = [];
+}
+
+function modelChanged() {
+  modelRevision += 1;
+  document.querySelector('#validation-details').textContent = 'Validating...';
+  document.querySelector('#validation-status').textContent = 'Validating';
+  document.querySelector('#validation-status').className = 'badge text-bg-secondary';
+  render();
+  clearTimeout(validationTimer);
+  const revision = modelRevision;
+  validationTimer = setTimeout(async () => {
+    try {
+      await refreshAnalysis(revision);
+    } catch (error) {
+      if (revision === modelRevision) {
+        document.querySelector('#validation-details').textContent = error.message;
+        showAlert(error.message);
+      }
+    }
+  }, 250);
+}
+
+function restoreHistory(from, to) {
+  if (!from.length) return;
+  to.push(snapshot());
+  if (to.length > 100) to.shift();
+  model = from.pop();
+  modelChanged();
+}
 
 function setTheme(theme) {
   const isDark = theme === 'dark';
@@ -73,9 +115,8 @@ function updateStatus(validation) {
   const status = document.querySelector('#validation-status');
   status.textContent = validation.valid ? 'Valid' : 'Invalid';
   status.className = `badge ${validation.valid ? 'text-bg-success' : 'text-bg-danger'}`;
-  if (!validation.valid && validation.error) {
-    showAlert(validation.error);
-  }
+  document.querySelector('#validation-details').textContent = validation.valid ?
+    'Schema and semantic validation passed.' : (validation.error || 'Validation failed.');
 }
 
 function renderNavigation() {
@@ -240,6 +281,8 @@ function renderAnalysis() {
 }
 
 function render() {
+  document.querySelector('#undo-button').disabled = undoHistory.length === 0;
+  document.querySelector('#redo-button').disabled = redoHistory.length === 0;
   document.querySelector('#section-title').textContent = activeSection;
   document.querySelector('#section-description').textContent = sectionDescriptions[activeSection];
   renderNavigation();
@@ -351,22 +394,26 @@ function readItemForm() {
 }
 
 async function requestValidation() {
+  const revision = modelRevision;
   const response = await fetch('/api/validate', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model}),
   });
   const validation = await response.json();
-  updateStatus(validation);
+  if (revision === modelRevision) updateStatus(validation);
   return validation;
 }
 
-async function refreshAnalysis() {
+async function refreshAnalysis(revision) {
   const response = await fetch('/api/analyze', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model}),
   });
   if (!response.ok) throw new Error('Unable to analyze the current model.');
   const result = await response.json();
-  metadata = result.metadata;
+  if (revision !== modelRevision) return;
+  if (result.metadata) metadata = result.metadata;
+  else metadata.analysis = {};
   updateStatus(result.validation);
+  render();
 }
 
 async function previewHeader() {
@@ -382,8 +429,8 @@ async function previewHeader() {
 
 async function loadModel() {
   const response = await fetch('/api/model');
-  if (!response.ok) throw new Error('Unable to load the model.');
   const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Unable to load the model.');
   model = data.model;
   metadata = data.metadata;
   updateStatus(data.validation);
@@ -399,38 +446,91 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.querySelector('#add-button').addEventListener('click', () => openItemModal(null));
   document.querySelector('#preview-button').addEventListener('click', previewHeader);
+  document.querySelector('#undo-button').addEventListener('click', () => restoreHistory(undoHistory, redoHistory));
+  document.querySelector('#redo-button').addEventListener('click', () => restoreHistory(redoHistory, undoHistory));
+  document.querySelector('#import-button').addEventListener('click', () => document.querySelector('#import-file').click());
+  document.querySelector('#import-file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    const revision = modelRevision;
+    const data = new FormData();
+    data.append('file', file);
+    try {
+      const response = await fetch('/api/import', {method: 'POST', body: data});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Import failed.');
+      if (revision !== modelRevision) throw new Error('The model changed during import; try again.');
+      recordEdit();
+      model = result.model;
+      metadata = result.metadata;
+      modelChanged();
+      showAlert('Model imported. Save to write it to disk.', 'success');
+    } catch (error) {
+      showAlert(error.message);
+    }
+  });
+  document.querySelector('#export-button').addEventListener('click', async () => {
+    try {
+      const response = await fetch('/api/export', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model}),
+      });
+      if (!response.ok) throw new Error('Export failed.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'model.zip';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      showAlert(error.message);
+    }
+  });
   document.querySelector('#item-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
       const item = readItemForm();
+      recordEdit();
       if (editingIndex === null) model[activeSection].push(item);
       else model[activeSection][editingIndex] = item;
       itemModal.hide();
-      await refreshAnalysis();
-      render();
-      await requestValidation();
+      modelChanged();
     } catch (error) {
       showAlert(error.message);
     }
   });
   document.querySelector('#delete-button').addEventListener('click', async () => {
+    recordEdit();
     model[activeSection].splice(editingIndex, 1);
     itemModal.hide();
-    await refreshAnalysis();
-    render();
-    await requestValidation();
+    modelChanged();
   });
-  document.querySelector('#validate-button').addEventListener('click', requestValidation);
+  document.querySelector('#validate-button').addEventListener('click', async () => {
+    try {
+      await requestValidation();
+    } catch (error) {
+      showAlert(error.message);
+    }
+  });
   document.querySelector('#save-button').addEventListener('click', async () => {
-    const response = await fetch('/api/model', {
-      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model}),
-    });
-    const result = await response.json();
-    updateStatus(result);
-    if (!response.ok) return;
-    metadata = result.metadata;
-    showAlert('Model saved.', 'success');
-    render();
+    const revision = modelRevision;
+    try {
+      const response = await fetch('/api/model', {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model}),
+      });
+      const result = await response.json();
+      if (revision !== modelRevision) {
+        showAlert('An earlier version was saved; current changes remain unsaved.', 'warning');
+        return;
+      }
+      updateStatus(result);
+      if (!response.ok) return;
+      metadata = result.metadata;
+      showAlert('Model saved.', 'success');
+      render();
+    } catch (error) {
+      showAlert(error.message);
+    }
   });
   try {
     await loadModel();

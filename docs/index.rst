@@ -20,6 +20,7 @@ and optional Python bindings.
    :caption: Model File Reference
 
    model.rst
+   model.generated.rst
 
 .. toctree::
    :maxdepth: 2

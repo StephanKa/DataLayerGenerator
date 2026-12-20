@@ -130,6 +130,12 @@ recognised (JSON or YAML):
 | `structs.json` | Define custom struct types (nestable) |
 | `enums.json` | Define enumerations — auto-ID or explicit values |
 | `types.json` | Define alias types with optional compile-time range bounds |
+| `processors.json` | Define optional processor declarations |
+| `model.json` | Optional schema metadata: `{"SchemaVersion": 1}` |
+
+Unversioned models remain supported. To upgrade one without modifying the source, run
+`python src/generator/migrate_model.py --model-dir path/to/legacy --out-dir path/to/upgraded`.
+The destination must be new or empty and outside the source directory.
 
 ### Example: groups.json
 
@@ -188,8 +194,9 @@ python src/generator/model_editor.py --model-dir src/model
 ```
 
 Open `http://127.0.0.1:5000`. The editor supports the canonical `groups.json`, `datapoints.json`,
-`structs.json`, `enums.json`, and `types.json` layout; use the generator directly for YAML or custom
-split-file models.
+`structs.json`, `enums.json`, `types.json`, `processors.json`, and optional metadata-only `model.json`
+layout; use the generator directly for YAML or custom split-file models. Undo/redo, live validation,
+and ZIP import/export operate on unsaved changes; saving validates before writing.
 
 Generated output under `build/generated/`:
 
@@ -201,6 +208,7 @@ Generated output under `build/generated/`:
 | `datalayer_example/rtt.py` | Optional SEGGER RTT/PyLink reader for model datapoint frames |
 | `doc/*.puml` | PlantUML class diagrams |
 | `doc/overview.csv` | Datapoint overview table |
+| `doc/model.rst` | Generated model reference for Sphinx |
 | `doc/model-metadata.json` | Machine-readable model metadata and deterministic compatibility fingerprint for host tools |
 | `test/modelTests.h` | Catch2 vectors for model IDs, access, ranges, serialization, and persistence metadata |
 

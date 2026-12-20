@@ -4,6 +4,7 @@ import os
 import sys
 import jsonschema
 import argparse
+from pathlib import Path
 import yaml
 from types import SimpleNamespace
 from yaml.loader import SafeLoader
@@ -14,6 +15,7 @@ from validatorException import DatapointException
 from umlGenerator import generate_uml
 from overviewGenerator import generate_overview
 from modelMetadata import create_model_metadata
+from modelDocumentation import write_model_documentation
 
 GENERATED_FOLDER = '/generated/include'
 DOC_FOLDER = '/generated/doc'
@@ -34,6 +36,7 @@ RTT_SCALAR_FORMATS = {
 }
 
 PERFECT_HASH_MASK = 0xffffffff
+CURRENT_SCHEMA_VERSION = 1
 
 
 def perfect_hash(identifier, seed):
@@ -74,6 +77,15 @@ def create_group_data_point_dict(dps):
             name = '{}::{}'.format(dp['namespace'], name)
         temp[group].append(name)
     return temp
+
+
+def validate_group_references(data_points, groups):
+    """Reject datapoints that reference a group absent from the model."""
+    group_names = {group['name'] for group in groups}
+    for data_point in data_points:
+        if data_point['group'] not in group_names:
+            raise DatapointException(
+                f"Datapoint '{data_point['name']}' references unknown group '{data_point['group']}'")
 
 
 def create_perfect_hash(data_points, groups):
@@ -181,19 +193,35 @@ def read_model_files(args):
             if name.endswith('.json'):
                 with open(os.path.join(root, name)) as file:
                     tmp_dict = json.load(file)
-                if args.convert:
-                    name_without_json = name[:name.rfind('.json')]
-                    with open(os.path.join(root, f'{name_without_json}.yml'), 'w') as yaml_file:
-                        yaml.dump(tmp_dict, yaml_file)
             elif name.endswith('.yml') or name.endswith('.yaml'):
                 with open(os.path.join(root, name)) as yaml_file:
                     tmp_dict = yaml.load(yaml_file, Loader=SafeLoader)
-                if args.convert:
-                    name_without_yaml = name[:name.rfind('.')]
-                    with open(os.path.join(root, f'{name_without_yaml}.json'), 'w') as json_file:
-                        json.dump(tmp_dict, json_file, indent=2)
             if tmp_dict is None:
                 continue
+            if not isinstance(tmp_dict, dict):
+                raise ValueError(f'Model file must contain an object: {os.path.join(root, name)}')
+            if 'SchemaVersion' in tmp_dict:
+                location = Path(root) / name
+                if location.resolve() != (Path(args.model_dir) / 'model.json').resolve():
+                    raise ValueError(f'SchemaVersion must be declared in model.json, not {location}')
+                version = tmp_dict['SchemaVersion']
+                if type(version) is not int or version != CURRENT_SCHEMA_VERSION:
+                    raise ValueError(f'Unsupported model schema version {version!r}; supported version is {CURRENT_SCHEMA_VERSION}')
+                json_data['SchemaVersion'] = version
+            if args.convert:
+                converted = {key: value for key, value in tmp_dict.items() if key != 'SchemaVersion'}
+                if (converted or 'SchemaVersion' not in tmp_dict) and name.endswith('.json'):
+                    name_without_json = name[:name.rfind('.json')]
+                    with open(os.path.join(root, f'{name_without_json}.yml'), 'w') as yaml_file:
+                        yaml.dump(converted, yaml_file)
+                elif name.endswith('.yml') or name.endswith('.yaml'):
+                    name_without_yaml = name[:name.rfind('.')]
+                    destination = Path(root) / f'{name_without_yaml}.json'
+                    if (destination.resolve() == (Path(args.model_dir) / 'model.json').resolve()
+                            and destination.exists()):
+                        raise ValueError('Conversion would overwrite model.json schema metadata.')
+                    with destination.open('w') as json_file:
+                        json.dump(converted, json_file, indent=2)
             if 'Enums' in tmp_dict:
                 json_data['Enums'].extend(tmp_dict['Enums'])
             if 'Groups' in tmp_dict:
@@ -222,6 +250,7 @@ def load_validated_model(model_dir, schema_dir):
     groups = group_validator(json_data['Groups'])
     structs, struct_names = struct_validator(json_data['Structs'])
     data_points = data_point_validator(json_data['Datapoints'], struct_names, enums, types)
+    validate_group_references(data_points, groups)
     processors = processor_validator(json_data['Processors'], data_points)
     return {'enums': enums, 'types': types, 'groups': groups, 'structs': structs, 'data_points': data_points, 'processors': processors}
 
@@ -271,6 +300,8 @@ def main(template_file_name, template_formatter_file_name, python_binding_file_n
 
     with open(f'{args.out_dir}{DOC_FOLDER}/model-metadata.json', 'w', encoding='utf-8') as f:
         json.dump(model_metadata, f, indent=2)
+
+    write_model_documentation(model, os.path.join(args.out_dir, DOC_FOLDER.lstrip('/'), 'model.rst'))
 
     template = env.get_template(template_file_name)
     output = template.render(enums=enums, groups=groups, structs=structs, data_points=data_points,

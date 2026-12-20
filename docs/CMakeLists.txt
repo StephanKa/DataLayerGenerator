@@ -45,15 +45,42 @@ ADD_CUSTOM_TARGET(Doxygen DEPENDS "${DOXYGEN_INDEX_FILE}")
 # ---------------------------------------------------------------------------
 # Sphinx — renders RST + Breathe (Doxygen XML) → HTML
 # ---------------------------------------------------------------------------
-SET(SPHINX_SOURCE     "${CMAKE_CURRENT_SOURCE_DIR}")
 SET(SPHINX_BUILD      "${CMAKE_CURRENT_BINARY_DIR}/sphinx")
+# Stage the sources in the build tree so the generated model page is never
+# written into the maintained documentation source directory.
+SET(SPHINX_SOURCE     "${CMAKE_CURRENT_BINARY_DIR}/sphinx-source")
 SET(SPHINX_INDEX_FILE "${SPHINX_BUILD}/index.html")
 
 # Collect all RST source files so Sphinx is re-triggered on any change
 FILE(GLOB_RECURSE SPHINX_RST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/*.rst")
+FILE(GLOB_RECURSE MODEL_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/model/*")
+FILE(GLOB GENERATOR_PYTHON_FILES
+     "${PROJECT_SOURCE_DIR}/src/generator/*.py")
+
+SET(MODEL_DOCUMENTATION_FILE "${SPHINX_SOURCE}/model.generated.rst")
+
+ADD_CUSTOM_COMMAND(
+    OUTPUT "${MODEL_DOCUMENTATION_FILE}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${SPHINX_SOURCE}"
+    COMMAND "${Python_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/src/generator/modelDocumentation.py"
+            --model-dir "${PROJECT_SOURCE_DIR}/src/model"
+            --schema-dir "${PROJECT_SOURCE_DIR}/src/generator"
+            --output "${MODEL_DOCUMENTATION_FILE}"
+    DEPENDS
+        "${PROJECT_SOURCE_DIR}/src/generator/modelDocumentation.py"
+        ${GENERATOR_PYTHON_FILES}
+        "${PROJECT_SOURCE_DIR}/src/generator/schema.json"
+        ${MODEL_FILES}
+    COMMENT "Generating RST reference from src/model"
+    VERBATIM
+)
 
 ADD_CUSTOM_COMMAND(
     OUTPUT  "${SPHINX_INDEX_FILE}"
+    # Refresh maintained pages without deleting the generated model reference.
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${SPHINX_SOURCE}"
     COMMAND "${SPHINX_BUILD_EXECUTABLE}"
             -b html
             "-Dbreathe_projects.DataLayerGenerator=${DOXYGEN_OUTPUT_DIR}/xml"
@@ -64,6 +91,7 @@ ADD_CUSTOM_COMMAND(
     DEPENDS
         ${SPHINX_RST_FILES}
         "${CMAKE_CURRENT_SOURCE_DIR}/conf.py"
+        "${MODEL_DOCUMENTATION_FILE}"
         "${DOXYGEN_INDEX_FILE}"
     COMMENT "Generating HTML documentation with Sphinx"
     VERBATIM
