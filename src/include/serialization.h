@@ -3,6 +3,7 @@
 #include <array>
 #include <concepts>
 #include <cstring>
+#include <detail.h>
 #include <filesystem>
 #include <fstream>
 #include <helper.h>
@@ -11,6 +12,17 @@
 #include <persistenceLayout.h>
 #include <tuple>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#define DATALAYER_UNDEFINE_NOMINMAX
+#endif
+#include <Windows.h>
+#ifdef DATALAYER_UNDEFINE_NOMINMAX
+#undef NOMINMAX
+#undef DATALAYER_UNDEFINE_NOMINMAX
+#endif
+#endif
 
 /// Maximum accepted size, in bytes, of a persistence file during deserialization.
 inline constexpr size_t MaxPersistenceFileSize = 16 * 1024 * 1024;
@@ -31,7 +43,11 @@ enum class SerializationError : uint8_t
     /// The checksum of the stored records differs from the header checksum.
     ChecksumMismatch,
     /// The file belongs to a different group identifier.
-    GroupIdMismatch
+    GroupIdMismatch,
+    /// A storage device reported an I/O failure.
+    StorageFailure,
+    /// The newest committed journal uses an unsupported format.
+    UnsupportedVersion
 };
 
 /// Result and diagnostic information returned by a persistence operation.
@@ -76,6 +92,24 @@ namespace DataLayer::Persistence
         output.insert(output.end(), bytes.begin(), bytes.end());
     }
 
+    /// Calculate a DLG2 header checksum without depending on structure padding.
+    /// @param header Header whose defined fields are protected.
+    /// @return CRC-32 of the header fields excluding the checksum itself.
+    [[nodiscard]] inline uint32_t headerCrc(const Header &header)
+    {
+        std::vector<std::byte> bytes;
+        append(bytes, header.magic);
+        append(bytes, header.formatVersion);
+        append(bytes, header.groupId);
+        append(bytes, header.groupVersion.major);
+        append(bytes, header.groupVersion.minor);
+        append(bytes, header.groupVersion.build);
+        append(bytes, header.checksum);
+        append(bytes, header.recordsSize);
+        append(bytes, header.sequence);
+        return crc32(bytes);
+    }
+
     /// Read an object representation from a byte buffer.
     /// @tparam Value Type of the destination value.
     /// @param input Bytes to read.
@@ -105,6 +139,25 @@ namespace DataLayer::Persistence
         { readBackend.read(input) } -> std::convertible_to<bool>;
     };
 
+    /// Obtain a backend-specific failure when available.
+    /// @param backend Backend that reported a failure.
+    /// @return Its non-success error, or InvalidFormat for ordinary backends.
+    template<typename Backend>
+    [[nodiscard]] SerializationError backendError(const Backend &backend)
+    {
+        if constexpr (requires {
+                          { backend.error() } -> std::same_as<SerializationError>;
+                      })
+        {
+            const auto error = backend.error();
+            return error == SerializationError::None ? SerializationError::InvalidFormat : error;
+        }
+        else
+        {
+            return SerializationError::InvalidFormat;
+        }
+    }
+
     /// Filesystem-backed implementation of the persistence storage interface.
     class FileBackend
     {
@@ -119,11 +172,12 @@ namespace DataLayer::Persistence
         /// @return `true` if the write and replacement succeed; otherwise `false`.
         [[nodiscard]] bool write(const std::span<const std::byte> output)
         {
-            const auto temporaryPath = m_path.string() + ".tmp";
+            auto temporaryPath = m_path;
+            temporaryPath += ".tmp";
             {
                 std::ofstream outputFile(temporaryPath, std::ios::binary | std::ios::trunc);
                 outputFile.write(reinterpret_cast<const char *>(output.data()), static_cast<std::streamsize>(output.size()));
-                outputFile.flush();
+                outputFile.close();
                 if (outputFile.fail())
                 {
                     return false;
@@ -134,9 +188,11 @@ namespace DataLayer::Persistence
             std::filesystem::rename(temporaryPath, m_path, error);
             if (error)
             {
-                std::filesystem::remove(m_path, error);
-                error.clear();
-                std::filesystem::rename(temporaryPath, m_path, error);
+#ifdef _WIN32
+                return MoveFileExW(temporaryPath.c_str(), m_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+                return false;
+#endif
             }
             return !error;
         }
@@ -192,17 +248,25 @@ namespace DataLayer::Persistence
     /// @note This is a persistence implementation helper.
     inline void setVersionError(SerializationError &error)
     {
-        error = error == SerializationError::GroupVersion ? SerializationError::GroupAndDatapointVersion : SerializationError::DatapointVersion;
+        if (error == SerializationError::GroupVersion || error == SerializationError::GroupAndDatapointVersion)
+        {
+            error = SerializationError::GroupAndDatapointVersion;
+        }
+        else if (error == SerializationError::None || error == SerializationError::DatapointVersion)
+        {
+            error = SerializationError::DatapointVersion;
+        }
     }
 
-    /// Apply a matching persistence record to a datapoint.
-    /// @param dataPoint Datapoint to update when its identifier matches.
+    /// Validate and stage a matching persistence record without updating a datapoint.
+    /// @param dataPoint Datapoint whose identifier and version are checked.
+    /// @param staged Destination for a validated value.
     /// @param record Stored record metadata.
     /// @param payload Stored value bytes.
     /// @param error Updated when the record cannot be applied.
     /// @param success Set to `false` when the record cannot be applied.
     /// @note This is a persistence implementation helper.
-    inline void readRecord(auto &dataPoint, const RecordHeader &record, const std::span<const std::byte> payload, SerializationError &error, bool &success)
+    inline void stageRecord(const auto &dataPoint, auto &staged, const RecordHeader &record, const std::span<const std::byte> payload, SerializationError &error, bool &success)
     {
         if (!dataPoint.matchesId(record.dataPointId))
         {
@@ -218,6 +282,12 @@ namespace DataLayer::Persistence
         }
 
         Value value{};
+        if (record.version > dataPoint.getVersion())
+        {
+            success = false;
+            setVersionError(error);
+            return;
+        }
         const bool requiresUpgrade = dataPoint.getVersion() > record.version;
         if (requiresUpgrade && !dataPoint.getIsUpgradeAllowed())
         {
@@ -230,7 +300,14 @@ namespace DataLayer::Persistence
             if (!requiresUpgrade || !dataPoint.tryMigrate(record.version, payload, value))
             {
                 success = false;
-                error = requiresUpgrade ? SerializationError::DatapointVersion : SerializationError::InvalidFormat;
+                if (requiresUpgrade)
+                {
+                    setVersionError(error);
+                }
+                else
+                {
+                    error = SerializationError::InvalidFormat;
+                }
                 return;
             }
         }
@@ -238,7 +315,13 @@ namespace DataLayer::Persistence
         {
             std::memcpy(&value, payload.data(), sizeof(Value));
         }
-        dataPoint = value;
+        if (!DataLayer::Detail::checkValue(value).has_value())
+        {
+            success = false;
+            error = SerializationError::InvalidFormat;
+            return;
+        }
+        staged = value;
     }
 
     /// Serialize a datapoint collection to a storage backend.
@@ -263,18 +346,22 @@ namespace DataLayer::Persistence
             return { .result = false, .size = 0, .errorCode = SerializationError::InvalidFormat };
         }
 
-        Header header{ .groupId = groupId, .groupVersion = groupVersionInfo, .checksum = crc32(records) };
+        if (records.size() > std::numeric_limits<uint32_t>::max() || records.size() + sizeof(Header) > MaxPersistenceFileSize)
+        {
+            return { .result = false, .size = 0, .errorCode = SerializationError::InvalidFormat };
+        }
+        Header header{ .groupId = groupId, .groupVersion = groupVersionInfo, .checksum = crc32(records), .recordsSize = static_cast<uint32_t>(records.size()) };
+        header.headerChecksum = headerCrc(header);
         std::vector<std::byte> output;
         append(output, header);
         output.insert(output.end(), records.begin(), records.end());
         const bool writeSuccess = backend.write(std::span<const std::byte>{ output });
-        return { .result = writeSuccess, .size = output.size(), .errorCode = writeSuccess ? SerializationError::None : SerializationError::InvalidFormat };
+        return { .result = writeSuccess, .size = output.size(), .errorCode = writeSuccess ? SerializationError::None : backendError(backend) };
     }
 
     /// Validate and deserialize a persistence file from a storage backend.
-    /// The file header, group identifier, and checksum are checked before datapoint records are
-    /// applied; each record's bounds are checked before that record is applied. Datapoint-specific
-    /// migration eligibility is determined by each accessor.
+    /// The complete record set and all matching values are validated before any datapoint is updated.
+    /// DLG1 input remains readable. Migration callbacks must not mutate application state.
     /// @tparam Backend Backend satisfying @ref StorageBackend.
     /// @tparam Data Tuple-like collection of datapoint accessors to update.
     /// @param backend Backend containing the serialized bytes.
@@ -288,36 +375,84 @@ namespace DataLayer::Persistence
     [[nodiscard]] SerializationStatus deserialize(const Backend &backend, const Version &groupVersionInfo, const uint16_t groupId, Data &input, const bool allowUpgrade)
     {
         const auto storedSize = backend.size();
-        if (!storedSize || *storedSize < sizeof(Header) || *storedSize > MaxPersistenceFileSize)
+        if (!storedSize || *storedSize < sizeof(LegacyHeader) || *storedSize > MaxPersistenceFileSize)
         {
-            return { .result = false, .size = storedSize.value_or(0), .errorCode = SerializationError::InvalidFormat };
+            return { .result = false, .size = storedSize.value_or(0), .errorCode = backendError(backend) };
         }
 
         std::vector<std::byte> inputBytes(*storedSize);
         if (!backend.read(inputBytes))
         {
-            return { .result = false, .size = 0, .errorCode = SerializationError::InvalidFormat };
+            return { .result = false, .size = 0, .errorCode = backendError(backend) };
         }
 
-        Header header{};
+        std::array<char, 4> magic{};
         size_t offset = 0;
-        if (!read(std::span{ inputBytes }, offset, header) || header.magic != Magic || header.formatVersion != FormatVersion)
+        if (!read(std::span{ inputBytes }, offset, magic))
         {
             return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::InvalidFormat };
         }
-        if (header.groupId != groupId)
+        offset = 0;
+        uint16_t storedGroupId{};
+        Version storedGroupVersion{};
+        uint32_t storedChecksum{};
+        if (magic == LegacyMagic)
+        {
+            LegacyHeader header{};
+            if (!read(std::span{ inputBytes }, offset, header))
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::InvalidFormat };
+            }
+            if (header.formatVersion != LegacyFormatVersion)
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::UnsupportedVersion };
+            }
+            storedGroupId = header.groupId;
+            storedGroupVersion = header.groupVersion;
+            storedChecksum = header.checksum;
+        }
+        else if (magic == Magic)
+        {
+            Header header{};
+            if (!read(std::span{ inputBytes }, offset, header))
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::InvalidFormat };
+            }
+            if (header.headerChecksum != headerCrc(header))
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::ChecksumMismatch };
+            }
+            if (header.formatVersion != FormatVersion)
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::UnsupportedVersion };
+            }
+            if (header.recordsSize != inputBytes.size() - offset)
+            {
+                return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::InvalidFormat };
+            }
+            storedGroupId = header.groupId;
+            storedGroupVersion = header.groupVersion;
+            storedChecksum = header.checksum;
+        }
+        else
+        {
+            return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::InvalidFormat };
+        }
+        if (storedGroupId != groupId)
         {
             return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::GroupIdMismatch };
         }
 
         const auto records = std::span<const std::byte>{ inputBytes }.subspan(offset);
-        if (header.checksum != crc32(records))
+        if (storedChecksum != crc32(records))
         {
             return { .result = false, .size = inputBytes.size(), .errorCode = SerializationError::ChecksumMismatch };
         }
 
-        SerializationError error = (groupVersionInfo > header.groupVersion && !allowUpgrade) ? SerializationError::GroupVersion : SerializationError::None;
-        bool success = true;
+        const bool incompatibleGroup = storedGroupVersion > groupVersionInfo || (groupVersionInfo > storedGroupVersion && !allowUpgrade);
+        SerializationError error = incompatibleGroup ? SerializationError::GroupVersion : SerializationError::None;
+        bool success = !incompatibleGroup;
+        auto staged = std::apply([](auto &...dataPoints) { return std::tuple<std::optional<std::remove_cvref_t<decltype(dataPoints())>>...>{}; }, input);
         while (offset < inputBytes.size())
         {
             RecordHeader record{};
@@ -327,7 +462,12 @@ namespace DataLayer::Persistence
             }
             const auto payload = std::span<const std::byte>{ inputBytes }.subspan(offset, record.payloadSize);
             offset += record.payloadSize;
-            std::apply([&](auto &...dataPoints) { (readRecord(dataPoints, record, payload, error, success), ...); }, input);
+            std::apply([&](auto &...dataPoints) { std::apply([&](auto &...values) { (stageRecord(dataPoints, values, record, payload, error, success), ...); }, staged); }, input);
+        }
+        if (success)
+        {
+            std::apply(
+              [&](auto &...dataPoints) { std::apply([&](auto &...values) { ((values ? static_cast<void>(dataPoints = *values) : static_cast<void>(0)), ...); }, staged); }, input);
         }
         return { .result = success, .size = inputBytes.size(), .errorCode = error };
     }

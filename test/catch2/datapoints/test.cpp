@@ -13,6 +13,7 @@ void captureTrace(const DataLayer::Trace::Record &record) noexcept;
 #include <filesystem>
 #include <fstream>
 #include <include/datalayer.h>
+#include <journalBackend.h>
 #include <test/modelTests.h>
 
 #ifdef USE_IPO_PROCESSORS
@@ -86,6 +87,8 @@ namespace
         DataLayer::Persistence::Header header{};
         std::memcpy(&header, bytes.data(), sizeof(header));
         header.checksum = DataLayer::Persistence::crc32(std::span<const std::byte>{ bytes }.subspan(sizeof(header)));
+        header.recordsSize = static_cast<uint32_t>(bytes.size() - sizeof(header));
+        header.headerChecksum = DataLayer::Persistence::headerCrc(header);
         std::memcpy(bytes.data(), &header, sizeof(header));
     }
 
@@ -117,7 +120,10 @@ namespace
         DataLayer::Persistence::append(records, record);
         records.insert(records.end(), payload.begin(), payload.end());
 
-        DataLayer::Persistence::Header header{ .groupId = groupId, .groupVersion = groupVersion, .checksum = DataLayer::Persistence::crc32(records) };
+        DataLayer::Persistence::Header header{
+            .groupId = groupId, .groupVersion = groupVersion, .checksum = DataLayer::Persistence::crc32(records), .recordsSize = static_cast<uint32_t>(records.size())
+        };
+        header.headerChecksum = DataLayer::Persistence::headerCrc(header);
         ByteBuffer file;
         DataLayer::Persistence::append(file, header);
         file.insert(file.end(), records.begin(), records.end());
@@ -154,6 +160,79 @@ namespace
             return true;
         }
     };
+
+    struct SimulatedJournalDevice
+    {
+        static constexpr size_t SlotBytes = 4096;
+        std::array<std::array<std::byte, SlotBytes>, 3> slots{};
+        mutable size_t calls{};
+        size_t failAt{ std::numeric_limits<size_t>::max() };
+
+        SimulatedJournalDevice()
+        {
+            for (auto &slot : slots)
+            {
+                slot.fill(std::byte{ 0xff });
+            }
+        }
+
+        [[nodiscard]] bool read(size_t slot, size_t offset, std::span<std::byte> output) const
+        {
+            if (calls++ == failAt)
+            {
+                return false;
+            }
+            std::ranges::copy(std::span{ slots.at(slot) }.subspan(offset, output.size()), output.begin());
+            return true;
+        }
+
+        [[nodiscard]] bool erase(size_t slot)
+        {
+            if (calls++ == failAt)
+            {
+                return false;
+            }
+            slots.at(slot).fill(std::byte{ 0xff });
+            return true;
+        }
+
+        [[nodiscard]] bool program(size_t slot, size_t offset, std::span<const std::byte> input)
+        {
+            if (calls++ == failAt)
+            {
+                return false;
+            }
+            for (size_t i = 0; i < input.size(); ++i)
+            {
+                slots.at(slot).at(offset + i) &= input[i];
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool flush()
+        {
+            return calls++ != failAt;
+        }
+    };
+
+    using TestJournal = DataLayer::Persistence::JournalBackend<SimulatedJournalDevice, 3, SimulatedJournalDevice::SlotBytes>;
+    static_assert(DataLayer::Persistence::StorageBackend<TestJournal>);
+
+    void updateJournalPayload(SimulatedJournalDevice &device, size_t slot, const auto &update)
+    {
+        constexpr size_t headerOffset = sizeof(uint32_t);
+        constexpr size_t payloadOffset = headerOffset + sizeof(DataLayer::Persistence::JournalSlotHeader);
+        auto &bytes = device.slots.at(slot);
+        DataLayer::Persistence::JournalSlotHeader journal{};
+        std::memcpy(&journal, bytes.data() + headerOffset, sizeof(journal));
+        ByteBuffer payload(journal.payloadSize);
+        std::memcpy(payload.data(), bytes.data() + payloadOffset, payload.size());
+        update(payload);
+        journal.payloadChecksum = DataLayer::Persistence::crc32(payload);
+        journal.headerChecksum = DataLayer::Persistence::journalHeaderCrc(journal);
+        std::memcpy(bytes.data() + headerOffset, &journal, sizeof(journal));
+        std::memcpy(bytes.data() + payloadOffset, payload.data(), payload.size());
+    }
 
     void countDatapointChange(const Temperature &, void *context) noexcept
     {
@@ -788,7 +867,7 @@ TEST_CASE("Test datapoints")
 
         const auto readStatus = DefaultGroup.deserializeGroup("sample.bin");
         REQUIRE_FALSE(readStatus.result);
-        REQUIRE(readStatus.errorCode == SerializationError::InvalidFormat);
+        REQUIRE(readStatus.errorCode == SerializationError::ChecksumMismatch);
     }
 
     SECTION("group file deserialization rejects truncated records with a valid checksum")
@@ -948,7 +1027,7 @@ TEST_CASE("Test datapoints")
 
         const auto [readResult, readSize, readErrorCode] = NewerGroup.deserializeGroup("oldGroupSample.bin"sv);
         REQUIRE(readSize == writeSize);
-        REQUIRE(readResult);
+        REQUIRE_FALSE(readResult);
         REQUIRE(readErrorCode == SerializationError::GroupVersion);
     }
 
@@ -1162,4 +1241,213 @@ TEST_CASE("Test datapoints")
     testWithoutDefaultValueWriteOnly = initalTestWithoutDefaultValueWriteOnlyValue;
     arrayTest2 = initialArrayTest2;
     structInStructType = initialStructInStructType;
+}
+
+TEST_CASE("Persistence recovery and transactional restore")
+{
+    const auto original = test();
+    const auto originalArray = arrayTest2();
+    constexpr Temperature saved{ .raw = 200, .value = 2.0F };
+    constexpr Temperature changed{ .raw = 300, .value = 3.0F };
+
+    SECTION("legacy DLG1 records remain readable")
+    {
+        MemoryBackend backend;
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(backend).result);
+        DataLayer::Persistence::Header current{};
+        std::memcpy(&current, backend.bytes.data(), sizeof(current));
+        DataLayer::Persistence::LegacyHeader legacy{ .groupId = current.groupId, .groupVersion = current.groupVersion, .checksum = current.checksum };
+        ByteBuffer bytes;
+        DataLayer::Persistence::append(bytes, legacy);
+        bytes.insert(bytes.end(), backend.bytes.begin() + sizeof(current), backend.bytes.end());
+        backend.bytes = std::move(bytes);
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.deserializeGroup(backend).result);
+        REQUIRE((test() == saved));
+    }
+
+    SECTION("late malformed record never applies earlier values")
+    {
+        MemoryBackend backend;
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(backend).result);
+        size_t offset = sizeof(DataLayer::Persistence::Header);
+        size_t lastOffset = offset;
+        while (offset < backend.bytes.size())
+        {
+            lastOffset = offset;
+            DataLayer::Persistence::RecordHeader record{};
+            std::memcpy(&record, backend.bytes.data() + offset, sizeof(record));
+            offset += sizeof(record) + record.payloadSize;
+        }
+        DataLayer::Persistence::RecordHeader last{};
+        std::memcpy(&last, backend.bytes.data() + lastOffset, sizeof(last));
+        last.payloadSize = static_cast<uint32_t>(backend.bytes.size());
+        std::memcpy(backend.bytes.data() + lastOffset, &last, sizeof(last));
+        refreshChecksum(backend.bytes);
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        const auto beforeArray = arrayTest2();
+        const auto status = DefaultGroup.deserializeGroup(backend);
+        REQUIRE_FALSE(status.result);
+        REQUIRE(status.errorCode == SerializationError::InvalidFormat);
+        REQUIRE((test() == changed));
+        REQUIRE(arrayTest2() == beforeArray);
+    }
+
+    SECTION("corrupted header is detected before group identity")
+    {
+        MemoryBackend backend;
+        REQUIRE(DefaultGroup.serializeGroup(backend).result);
+        DataLayer::Persistence::Header header{};
+        std::memcpy(&header, backend.bytes.data(), sizeof(header));
+        ++header.groupId;
+        std::memcpy(backend.bytes.data(), &header, sizeof(header));
+        const auto status = DefaultGroup.deserializeGroup(backend);
+        REQUIRE_FALSE(status.result);
+        REQUIRE(status.errorCode == SerializationError::ChecksumMismatch);
+    }
+
+    SECTION("unsupported file version is reported without updating values")
+    {
+        MemoryBackend backend;
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(backend).result);
+        DataLayer::Persistence::Header header{};
+        std::memcpy(&header, backend.bytes.data(), sizeof(header));
+        ++header.formatVersion;
+        header.headerChecksum = DataLayer::Persistence::headerCrc(header);
+        std::memcpy(backend.bytes.data(), &header, sizeof(header));
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        const auto status = DefaultGroup.deserializeGroup(backend);
+        REQUIRE_FALSE(status.result);
+        REQUIRE(status.errorCode == SerializationError::UnsupportedVersion);
+        REQUIRE((test() == changed));
+    }
+
+    SECTION("rotating slots recover the preceding intact record")
+    {
+        SimulatedJournalDevice device;
+        TestJournal journal{ device };
+        for (uint32_t i = 1; i <= 4; ++i)
+        {
+            REQUIRE(test.set(Temperature{ .raw = i, .value = static_cast<float>(i) }) == DataLayer::Detail::RangeCheck::ok);
+            REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        }
+        constexpr size_t payloadOffset = sizeof(uint32_t) + sizeof(DataLayer::Persistence::JournalSlotHeader);
+        device.slots[0][payloadOffset + sizeof(DataLayer::Persistence::Header)] ^= std::byte{ 1 };
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.deserializeGroup(journal).result);
+        REQUIRE(test().raw == 3);
+    }
+
+    SECTION("a newer unsupported record is never rolled back")
+    {
+        SimulatedJournalDevice device;
+        TestJournal journal{ device };
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        updateJournalPayload(device, 1, [](ByteBuffer &payload) {
+            DataLayer::Persistence::Header header{};
+            std::memcpy(&header, payload.data(), sizeof(header));
+            ++header.formatVersion;
+            header.headerChecksum = DataLayer::Persistence::headerCrc(header);
+            std::memcpy(payload.data(), &header, sizeof(header));
+        });
+        const auto status = DefaultGroup.deserializeGroup(journal);
+        REQUIRE_FALSE(status.result);
+        REQUIRE(status.errorCode == SerializationError::UnsupportedVersion);
+        REQUIRE((test() == changed));
+    }
+
+    SECTION("inconsistent journal sequence is treated as corruption")
+    {
+        SimulatedJournalDevice device;
+        TestJournal journal{ device };
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        DataLayer::Persistence::JournalSlotHeader header{};
+        constexpr auto offset = sizeof(uint32_t);
+        std::memcpy(&header, device.slots[1].data() + offset, sizeof(header));
+        ++header.sequence;
+        header.headerChecksum = DataLayer::Persistence::journalHeaderCrc(header);
+        std::memcpy(device.slots[1].data() + offset, &header, sizeof(header));
+        REQUIRE(DefaultGroup.deserializeGroup(journal).result);
+        REQUIRE((test() == saved));
+    }
+
+    SECTION("a newer incompatible group or datapoint is never rolled back")
+    {
+        for (const bool incompatibleGroup : { true, false })
+        {
+            SimulatedJournalDevice device;
+            TestJournal journal{ device };
+            REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+            REQUIRE(DefaultGroup.serializeGroup(journal).result);
+            REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+            REQUIRE(DefaultGroup.serializeGroup(journal).result);
+            updateJournalPayload(device, 1, [incompatibleGroup](ByteBuffer &payload) {
+                if (incompatibleGroup)
+                {
+                    DataLayer::Persistence::Header header{};
+                    std::memcpy(&header, payload.data(), sizeof(header));
+                    header.groupVersion.major = std::numeric_limits<uint32_t>::max();
+                    header.headerChecksum = DataLayer::Persistence::headerCrc(header);
+                    std::memcpy(payload.data(), &header, sizeof(header));
+                }
+                else
+                {
+                    DataLayer::Persistence::RecordHeader record{};
+                    constexpr auto offset = sizeof(DataLayer::Persistence::Header);
+                    std::memcpy(&record, payload.data() + offset, sizeof(record));
+                    record.version.major = std::numeric_limits<uint32_t>::max();
+                    std::memcpy(payload.data() + offset, &record, sizeof(record));
+                    refreshChecksum(payload);
+                }
+            });
+            const auto status = DefaultGroup.deserializeGroup(journal);
+            REQUIRE_FALSE(status.result);
+            REQUIRE(status.errorCode == (incompatibleGroup ? SerializationError::GroupVersion : SerializationError::DatapointVersion));
+            REQUIRE((test() == changed));
+        }
+    }
+
+    SECTION("device read errors are not mistaken for corruption")
+    {
+        SimulatedJournalDevice device;
+        TestJournal journal{ device };
+        REQUIRE(DefaultGroup.serializeGroup(journal).result);
+        device.failAt = device.calls + 3;
+        const auto status = DefaultGroup.deserializeGroup(journal);
+        REQUIRE_FALSE(status.result);
+        REQUIRE(status.errorCode == SerializationError::StorageFailure);
+    }
+
+    SECTION("interrupted writes retain a committed record")
+    {
+        SimulatedJournalDevice initial;
+        TestJournal first{ initial };
+        REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
+        REQUIRE(DefaultGroup.serializeGroup(first).result);
+        for (size_t operation = 0; operation < 15; ++operation)
+        {
+            auto device = initial;
+            device.failAt = device.calls + operation;
+            TestJournal journal{ device };
+            REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
+            const auto writeStatus = DefaultGroup.serializeGroup(journal);
+            REQUIRE_FALSE(writeStatus.result);
+            REQUIRE(writeStatus.errorCode == SerializationError::StorageFailure);
+            device.failAt = std::numeric_limits<size_t>::max();
+            REQUIRE(DefaultGroup.deserializeGroup(journal).result);
+            REQUIRE((test() == (operation <= 12 ? saved : changed)));
+        }
+    }
+
+    test = original;
+    arrayTest2 = originalArray;
 }
