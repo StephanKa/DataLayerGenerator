@@ -99,11 +99,54 @@ class TestModelEditor(unittest.TestCase):
     def test_invalid_model_is_not_written(self):
         """Saving an invalid model reports the error without modifying source files."""
         model = valid_model()
-        model['Datapoints'][0].pop('version')
+        model['Datapoints'][0].pop('type')
         response = self.client.put('/api/model', json={'model': model})
         self.assertEqual(response.status_code, 400)
         with open(os.path.join(self.model_directory, 'datapoints.json'), encoding='utf-8') as file:
             self.assertEqual(json.load(file)['Datapoints'][0]['version'], '1.0.0')
+
+    def test_missing_datapoint_version_uses_documented_default(self):
+        """A missing datapoint version validates and generates as 0.0.0."""
+        model = valid_model()
+        model['Datapoints'][0].pop('version')
+        validation = self.client.post('/api/validate', json={'model': model})
+        self.assertTrue(validation.get_json()['valid'], validation.get_json())
+        preview = self.client.post('/api/preview', json={'model': model})
+        self.assertEqual(preview.status_code, 200, preview.get_json())
+        response = self.client.put('/api/model', json={'model': model})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        loaded = load_validated_model(
+            self.model_directory,
+            os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src/generator')),
+        )
+        self.assertEqual(str(loaded['data_points'][0]['version']), '0.0.0')
+
+    def test_group_upgrade_option_is_a_boolean(self):
+        """Group persistence upgrade settings are discoverable and type-checked."""
+        model = valid_model()
+        model['Groups'][0]['allowUpgrade'] = True
+        response = self.client.post('/api/validate', json={'model': model})
+        self.assertTrue(response.get_json()['valid'], response.get_json())
+        model['Groups'][0]['allowUpgrade'] = 'true'
+        response = self.client.post('/api/validate', json={'model': model})
+        self.assertFalse(response.get_json()['valid'])
+
+    def test_datapoint_schema_rejects_typos_and_invalid_optional_fields(self):
+        """Datapoint schema errors are reported before invalid fields reach generation."""
+        invalid_fields = (
+            {'acess': 'READ_WRITE'},
+            {'access': 'ADMIN'},
+            {'version': '1.0'},
+            {'arraySize': 0},
+            {'allowUpgrade': 'true'},
+            {'migration': 'not-valid!'},
+        )
+        for fields in invalid_fields:
+            with self.subTest(fields=fields):
+                model = valid_model()
+                model['Datapoints'][0].update(fields)
+                response = self.client.post('/api/validate', json={'model': model})
+                self.assertFalse(response.get_json()['valid'])
 
     def test_schema_checks_later_entries_without_breaking_analysis(self):
         """Missing fields in later entries are reported rather than causing an API error."""
@@ -148,12 +191,15 @@ class TestModelEditor(unittest.TestCase):
     def test_valid_model_is_written_to_canonical_files(self):
         """Saving a valid model persists its sections as formatted JSON files."""
         model = valid_model()
+        model['Datapoints'][0] = dict(reversed(list(model['Datapoints'][0].items())))
         model['Datapoints'].append({'name': 'pressure', 'group': 'Main', 'id': 1, 'type': 'int32_t',
                                     'access': 'READ_ONLY', 'version': '1.0.0'})
         response = self.client.put('/api/model', json={'model': model})
         self.assertEqual(response.status_code, 200)
         with open(os.path.join(self.model_directory, 'datapoints.json'), encoding='utf-8') as file:
-            self.assertEqual(len(json.load(file)['Datapoints']), 2)
+            datapoints = json.load(file)['Datapoints']
+        self.assertEqual(len(datapoints), 2)
+        self.assertEqual(list(datapoints[0]), ['name', 'group', 'id', 'type', 'access', 'version'])
 
     def test_rejects_layouts_that_would_duplicate_model_sections(self):
         """YAML and custom JSON inputs are not safe beside canonical JSON output."""

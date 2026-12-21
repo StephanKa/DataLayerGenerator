@@ -2,6 +2,65 @@
   "$schema": "http://json-schema.org/draft-04/schema#",
   "type": "object",
   "additionalProperties": false,
+  "definitions": {
+    "datapointList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": ["READ_ONLY", "WRITE_ONLY", "READ_WRITE"]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+            "default": "0.0.0"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "arraySize": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": {},
+          "renamedFrom": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "allowUpgrade": {
+            "type": "boolean"
+          },
+          "migration": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "required": ["name", "group", "id", "type", "access"]
+      }
+    }
+  },
   "properties": {
     "SchemaVersion": {
       "type": "integer",
@@ -61,6 +120,13 @@
             "version": {
               "type": "string"
             },
+            "description": {
+              "type": "string"
+            },
+            "allowUpgrade": {
+              "type": "boolean",
+              "default": false
+            },
             "renamedFrom": {
               "type": "array",
               "items": {
@@ -111,41 +177,7 @@
       }
     },
     "Datapoints": {
-      "type": "array",
-      "items": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "group": {
-              "type": "string"
-            },
-            "id": {
-              "type": "integer"
-            },
-            "type": {
-              "type": "string"
-            },
-            "access": {
-              "type": "string"
-            },
-            "namespace": {
-              "type": "string"
-            },
-            "version": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "group",
-            "id",
-            "type",
-            "access",
-            "version"
-          ]
-      }
+      "$ref": "#/definitions/datapointList"
     },
     "Processors": {
       "type": "array",

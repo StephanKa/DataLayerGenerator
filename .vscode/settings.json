@@ -1,0 +1,8 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["**/datapoints.json"],
+      "url": "./src/generator/datapoints.schema.json"
+    }
+  ]
+}

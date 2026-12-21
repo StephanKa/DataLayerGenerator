@@ -9,11 +9,11 @@ const sectionDescriptions = {
 const fieldDefinitions = {
   Datapoints: [
     ['name', 'Name', 'text', true], ['group', 'Group', 'group', true], ['id', 'ID', 'number', true],
-    ['type', 'Type', 'type', true], ['access', 'Access', 'access', true], ['version', 'Version', 'text', true],
+    ['type', 'Type', 'type', true], ['access', 'Access', 'access', true], ['version', 'Version', 'text'],
     ['namespace', 'Namespace', 'text'], ['description', 'Description', 'textarea'],
-    ['default', 'Default value (JSON)', 'json'], ['arraySize', 'Array size', 'number'],
-    ['renamedFrom', 'Prior IDs (JSON array)', 'json'], ['migration', 'Migration callback', 'text'],
-    ['allowUpgrade', 'Allow persistence upgrade', 'checkbox'],
+    ['arraySize', 'Array size', 'number'], ['default', 'Default value (JSON)', 'json'],
+    ['renamedFrom', 'Prior IDs (JSON array)', 'json'], ['allowUpgrade', 'Allow persistence upgrade', 'checkbox'],
+    ['migration', 'Migration callback', 'text'],
   ],
   Groups: [
     ['name', 'Name', 'text', true], ['persistence', 'Persistence', 'persistence', true],
@@ -293,7 +293,7 @@ function render() {
 function defaultItem(section) {
   if (section === 'Datapoints') {
     const group = metadata.groups[0] || '';
-    return {name: '', group, id: metadata.nextIds[group] ?? 0, type: metadata.baseTypes[0], access: 'READ_WRITE', version: '1.0.0'};
+    return {name: '', group, id: metadata.nextIds[group] ?? 0, type: metadata.baseTypes[0], access: 'READ_WRITE'};
   }
   if (section === 'Groups') return {name: '', persistence: 'None', baseId: '0x4000', version: '1.0.0'};
   if (section === 'Structs') return {name: '', parameter: []};

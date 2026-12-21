@@ -38,6 +38,10 @@ SECTION_FILENAMES = {
     'Types': 'types.json',
 }
 SECTIONS = tuple(SECTION_FILENAMES)
+DATAPOINT_FIELD_ORDER = (
+    'name', 'group', 'id', 'type', 'access', 'version', 'namespace', 'description',
+    'arraySize', 'default', 'renamedFrom', 'allowUpgrade', 'migration',
+)
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
 BASE_TYPE_SIZES = {
     'bool': 1,
@@ -170,8 +174,17 @@ def write_model(model_dir, model):
     for section, filename in SECTION_FILENAMES.items():
         destination = model_dir / filename
         temporary = destination.with_suffix('.json.tmp')
+        section_data = model[section]
+        if section == 'Datapoints':
+            section_data = [
+                {
+                    **{field: item[field] for field in DATAPOINT_FIELD_ORDER if field in item},
+                    **{field: value for field, value in item.items() if field not in DATAPOINT_FIELD_ORDER},
+                }
+                for item in section_data
+            ]
         with temporary.open('w', encoding='utf-8', newline='\n') as file:
-            json.dump({section: model[section]}, file, indent=2)
+            json.dump({section: section_data}, file, indent=2)
             file.write('\n')
         os.replace(temporary, destination)
     destination = model_dir / 'model.json'

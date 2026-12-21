@@ -350,6 +350,28 @@ namespace
     {
         return (lhs.raw == rhs.raw) && (static_cast<double>(std::fabs(lhs.value - rhs.value)) <= EPSILON);
     }
+
+    struct DatapointStateRestore
+    {
+        using TestValue = std::remove_cvref_t<decltype(test())>;
+        using ArrayValue = std::remove_cvref_t<decltype(arrayTest2())>;
+        using StructValue = std::remove_cvref_t<decltype(structInStructType())>;
+
+        TestValue testValue{ test() };
+        TestValue testWithoutDefaultValueValue{ testWithoutDefaultValue() };
+        TestValue testWithoutDefaultValueWriteOnlyValue{ testWithoutDefaultValueWriteOnly() };
+        ArrayValue arrayTest2Value{ arrayTest2() };
+        StructValue structInStructTypeValue{ structInStructType() };
+
+        ~DatapointStateRestore()
+        {
+            test = testValue;
+            testWithoutDefaultValue = testWithoutDefaultValueValue;
+            testWithoutDefaultValueWriteOnly = testWithoutDefaultValueWriteOnlyValue;
+            arrayTest2 = arrayTest2Value;
+            structInStructType = structInStructTypeValue;
+        }
+    };
 }// namespace
 
 #ifdef USE_OPCUA_ADAPTER
@@ -379,13 +401,9 @@ TEST_CASE("REST JSON server adapter")
 }
 #endif
 
-TEST_CASE("Test datapoints")
+TEST_CASE("Datapoint API and group updates")
 {
-    const auto initalTestValue = test();
-    const auto initalTestWithoutDefaultValueValue = testWithoutDefaultValue();
-    const auto initalTestWithoutDefaultValueWriteOnlyValue = testWithoutDefaultValueWriteOnly();
-    const auto initialArrayTest2 = arrayTest2();
-    const auto initialStructInStructType = structInStructType();
+    DatapointStateRestore restore;
 
     SECTION("datapoint default values via get() method")
     {
@@ -586,6 +604,11 @@ TEST_CASE("Test datapoints")
         REQUIRE(test() == original);
     }
 #endif
+}
+
+TEST_CASE("Datapoint access and dispatch")
+{
+    DatapointStateRestore restore;
 
     SECTION("datapoint 'testWithoutDefaultValue' default values via get() method")
     {
@@ -725,6 +748,11 @@ TEST_CASE("Test datapoints")
         REQUIRE(check == DataLayer::Detail::RangeCheck::ok);
         REQUIRE((test() == temperatureTest));
     }
+}
+
+TEST_CASE("Datapoint serialization and structured values")
+{
+    DatapointStateRestore restore;
 
     SECTION("datapoint serialization")
     {
@@ -753,7 +781,7 @@ TEST_CASE("Test datapoints")
         REQUIRE(test.get().raw == temperatureTest.raw);
 
         test.deserialize(initial);
-        REQUIRE(test.get().raw == initalTestValue.raw);
+        REQUIRE(test.get().raw == restore.testValue.raw);
     }
 
     SECTION("datapoint 'arrayTest' check correct array initialize")
@@ -889,7 +917,7 @@ TEST_CASE("Test datapoints")
         std::ignore = arrayTest2.set(valueTest);
         REQUIRE(arrayTest2.get() == valueTest);
         arrayTest2.deserialize(expected);
-        REQUIRE(arrayTest2.get() == initialArrayTest2);
+        REQUIRE(arrayTest2.get() == restore.arrayTest2Value);
     }
 
     SECTION("datapoint 'structInStructType' with nested structs")
@@ -918,6 +946,11 @@ TEST_CASE("Test datapoints")
         REQUIRE(expectedValue.external.raw == external.raw);
         REQUIRE_THAT(expectedValue.external.value, Catch::Matchers::WithinRel(static_cast<double>(external.value), EPSILON));
     }
+}
+
+TEST_CASE("Group persistence and migration")
+{
+    DatapointStateRestore restore;
 
     SECTION("group file serialization")
     {
@@ -1103,6 +1136,11 @@ TEST_CASE("Test datapoints")
             REQUIRE(arrayTest2() == expectedArray);
         }
     }
+}
+
+TEST_CASE("Persistence compatibility and range checks")
+{
+    DatapointStateRestore restore;
 
     SECTION("read serialized file to restore saved datapoint data")
     {
@@ -1126,8 +1164,8 @@ TEST_CASE("Test datapoints")
         REQUIRE(readStatus.result);
         REQUIRE(readStatus.errorCode == SerializationError::None);
 
-        REQUIRE(test().raw == initalTestValue.raw);
-        REQUIRE(testWithoutDefaultValue().raw == initalTestWithoutDefaultValueValue.raw);
+        REQUIRE(test().raw == restore.testValue.raw);
+        REQUIRE(testWithoutDefaultValue().raw == restore.testWithoutDefaultValueValue.raw);
     }
 
     SECTION("deserialization with other datapoint versions")
@@ -1280,6 +1318,11 @@ TEST_CASE("Test datapoints")
         REQUIRE(labelAlias.set(LabelAlias{ "B123" }) == DataLayer::Detail::RangeCheck::patternMismatch);
         REQUIRE(labelAlias.set(LabelAlias{ "A123" }) == DataLayer::Detail::RangeCheck::ok);
     }
+}
+
+TEST_CASE("Datapoint dispatcher and round trips")
+{
+    DatapointStateRestore restore;
 
     SECTION("dispatcher setDatapoint() fan-out to datapoint")
     {
@@ -1364,12 +1407,6 @@ TEST_CASE("Test datapoints")
         REQUIRE(structInStructType.get().internal.raw != initialValue.internal.raw);
         REQUIRE(structInStructType.get().external.raw != initialValue.external.raw);
     }
-
-    test = initalTestValue;
-    testWithoutDefaultValue = initalTestWithoutDefaultValueValue;
-    testWithoutDefaultValueWriteOnly = initalTestWithoutDefaultValueWriteOnlyValue;
-    arrayTest2 = initialArrayTest2;
-    structInStructType = initialStructInStructType;
 }
 
 TEST_CASE("Persistence recovery and transactional restore")

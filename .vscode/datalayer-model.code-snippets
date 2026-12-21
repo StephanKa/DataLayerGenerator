@@ -1,0 +1,69 @@
+{
+  "DataLayer scalar datapoint": {
+    "scope": "json",
+    "prefix": "dlg-datapoint",
+    "body": [
+      "{",
+      "  \"name\": \"${1:temperature}\",",
+      "  \"group\": \"${2:DefaultGroup}\",",
+      "  \"id\": ${3:1},",
+      "  \"type\": \"${4:int32_t}\",",
+      "  \"access\": \"${5|READ_WRITE,READ_ONLY,WRITE_ONLY|}\",",
+      "  \"description\": \"${6:Measured temperature}\"",
+      "}"
+    ],
+    "description": "Add a scalar datapoint; omitted version defaults to 0.0.0."
+  },
+  "DataLayer array datapoint": {
+    "scope": "json",
+    "prefix": "dlg-array",
+    "body": [
+      "{",
+      "  \"name\": \"${1:temperatures}\",",
+      "  \"group\": \"${2:DefaultGroup}\",",
+      "  \"id\": ${3:2},",
+      "  \"type\": \"${4:float}\",",
+      "  \"access\": \"${5|READ_WRITE,READ_ONLY,WRITE_ONLY|}\",",
+      "  \"description\": \"${6:Temperature samples}\",",
+      "  \"arraySize\": 4",
+      "}"
+    ],
+    "description": "Add a fixed-size datapoint array."
+  },
+  "DataLayer struct datapoint": {
+    "scope": "json",
+    "prefix": "dlg-struct-datapoint",
+    "body": [
+      "{",
+      "  \"name\": \"${1:environment}\",",
+      "  \"group\": \"${2:DefaultGroup}\",",
+      "  \"id\": ${3:3},",
+      "  \"type\": \"${4:Environment}\",",
+      "  \"access\": \"${5|READ_WRITE,READ_ONLY,WRITE_ONLY|}\",",
+      "  \"description\": \"${8:Environment state}\",",
+      "  \"default\": {",
+      "    \"${6:temperature}\": ${7:0.0}",
+      "  }",
+      "}"
+    ],
+    "description": "Add a datapoint using a struct type; replace the default fields to match the struct."
+  },
+  "DataLayer persistence migration": {
+    "scope": "json",
+    "prefix": "dlg-migration",
+    "body": [
+      "{",
+      "  \"name\": \"${1:temperature}\",",
+      "  \"group\": \"${2:PersistentGroup}\",",
+      "  \"id\": ${3:4},",
+      "  \"type\": \"${4:Temperature}\",",
+      "  \"access\": \"READ_WRITE\",",
+      "  \"version\": \"${5:2.0.0}\",",
+      "  \"description\": \"${7:Persisted temperature with a migration from the prior payload format}\",",
+      "  \"allowUpgrade\": true,",
+      "  \"migration\": \"${6:migrateTemperature}\"",
+      "}"
+    ],
+    "description": "Add a datapoint that opts into persistence upgrades and names its C++ migration callback."
+  }
+}

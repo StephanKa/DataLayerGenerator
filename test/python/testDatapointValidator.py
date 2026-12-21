@@ -233,6 +233,13 @@ class TestDatapointValidator(unittest.TestCase):
         result = generator.data_point_validator(test_data, struct_list={}, enum_list={}, custom_type={})
         self.assertEqual(str(result[0]['version']), '2.1.3')
 
+    def test_missing_version_defaults_to_zero(self):
+        """Test that an omitted datapoint version uses the documented default."""
+        test_data = [{'name': 'dp1', 'group': 'G', 'id': 1, 'type': 'int32_t',
+                      'access': 'READ_WRITE'}]
+        result = generator.data_point_validator(test_data, struct_list={}, enum_list={}, custom_type={})
+        self.assertEqual(str(result[0]['version']), '0.0.0')
+
 
 if __name__ == '__main__':
     unittest.main()

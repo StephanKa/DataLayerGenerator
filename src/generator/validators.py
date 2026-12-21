@@ -220,8 +220,7 @@ def data_point_validator(data_point_data, struct_list, enum_list, custom_type):
             group_id[group] = list()
         if group in group_id and dp_id in group_id[group]:
             raise DatapointException(f"Datapoint id '{dp_id}' is already registered for group '{group}'")
-        if 'version' in temp_dp:
-            temp_dp['version'] = Version(temp_dp['version'])
+        temp_dp['version'] = Version(temp_dp.get('version', '0.0.0'))
         if 'arraySize' in temp_dp:
             dp_array_size = temp_dp['arraySize']
             if dp_array_size == 0:

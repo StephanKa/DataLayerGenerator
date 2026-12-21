@@ -77,6 +77,10 @@ Defines one or more **groups**.  Each datapoint belongs to exactly one group.  A
    * - ``persistence``
      - No
      - One of ``"None"`` (default), ``"Cyclic"``, ``"OnWrite"``.
+   * - ``allowUpgrade``
+     - No
+     - Whether deserialization accepts a stored group version older than the model's version.
+       Defaults to ``false``.
    * - ``description``
      - No
      - Human-readable description (informational only).
@@ -122,31 +126,116 @@ datapoints.json
 
 Defines the individual **datapoints**.
 
+Every datapoint has a group-relative ``id``. Keep that ID stable while the datapoint
+remains in the same group: the group base ID and this offset together determine its
+global ID. IDs must be unique within a group. If an ID must change, list the old
+group-relative ID in ``renamedFrom`` so generated lookup and dispatch continue to
+recognize it. This does not migrate persisted value bytes.
+
+The datapoint ``version`` identifies the persisted value format. Increase it when
+that format changes. If omitted, the generator assigns ``"0.0.0"``. During restore,
+an older stored datapoint version is accepted only when its ``allowUpgrade`` is true
+and any group-version upgrade is also allowed. A migration callback is used only
+when the stored payload size differs from the current value; it must convert those
+bytes and report whether conversion succeeded. ``renamedFrom`` handles old IDs,
+while ``allowUpgrade`` and ``migration`` handle persisted-version upgrades.
+
+**Basic scalar**
+
 .. code-block:: json
 
    {
      "Datapoints": [
        {
-         "name":      "test",
-         "group":     "DefaultGroup",
-         "id":        1,
-         "type":      "int32_t",
-         "default":   4211,
-         "access":    "READ_WRITE",
-         "namespace": "Testify",
-         "version":   "1.0.1",
-         "description": "Test int32_t datapoint."
-       },
+         "name": "supplyVoltage",
+         "group": "DefaultGroup",
+         "id": 20,
+         "type": "float",
+         "default": 12.0,
+         "access": "READ_ONLY",
+         "description": "Measured supply voltage."
+       }
+     ]
+   }
+
+**Array**
+
+Set ``arraySize`` to a positive element count. The current generator accepts a
+single element value as an array default and repeats it for each element; it does
+not currently render a list-valued JSON default. This example omits ``default``:
+
+.. code-block:: json
+
+   {
+     "Datapoints": [
        {
-         "name":    "test4",
-         "group":   "CyclicGroup",
-         "id":      4,
-         "type":    "Temperature",
-         "default": { "value": 123.0, "raw": 5555 },
-         "access":  "READ_WRITE",
+         "name": "samples",
+         "group": "DefaultGroup",
+         "id": 21,
+         "type": "int32_t",
+         "arraySize": 4,
+         "access": "READ_WRITE",
          "version": "1.0.0"
        }
      ]
+   }
+
+**Struct**
+
+Use an object whose keys match the struct fields. For nested structs, use nested
+objects, as in the ``Environment`` and ``Temperature`` definitions in ``structs.json``:
+
+.. code-block:: json
+
+   {
+     "Datapoints": [
+       {
+         "name": "environment",
+         "group": "DefaultGroup",
+         "id": 22,
+         "type": "Environment",
+         "default": {
+           "internal": { "value": 21.5, "raw": 215 },
+           "external": { "value": 18.0, "raw": 180 }
+         },
+         "access": "READ_WRITE",
+         "version": "1.0.0"
+       }
+     ]
+   }
+
+**Migration**
+
+When a persisted value changes size, opt in to restoring an older datapoint version
+and name a callback. The callback declaration is generated in
+``DataLayer::Migration``; the application supplies its definition:
+
+.. code-block:: json
+
+   {
+     "Datapoints": [
+       {
+         "name": "temperature",
+         "group": "CyclicGroup",
+         "id": 23,
+         "type": "Temperature",
+         "default": { "value": 20.0, "raw": 200 },
+         "access": "READ_WRITE",
+         "version": "2.0.0",
+         "allowUpgrade": true,
+         "migration": "migrateTemperature"
+       }
+     ]
+   }
+
+.. code-block:: cpp
+
+   namespace DataLayer::Migration
+   {
+       bool migrateTemperature(
+           const Version& sourceVersion,
+           std::span<const std::byte> source,
+           std::span<std::byte> destination) noexcept;
    }
 
 .. list-table::
@@ -158,7 +247,8 @@ Defines the individual **datapoints**.
      - Description
    * - ``name``
      - Yes
-     - Unique name within the group.
+     - Unique fully qualified name across the model. When ``namespace`` is set, the name is
+       ``namespace::name``; otherwise it is just ``name``.
    * - ``group``
      - Yes
      - Name of the group this datapoint belongs to.
@@ -169,56 +259,76 @@ Defines the individual **datapoints**.
      - Yes
      - One of the C++ base types (``int32_t``, ``float``, ``bool``, …), a defined struct name,
        enum name, or alias type name.
-   * - ``default``
-     - No
-     - Default value.  For struct types use a JSON object with one key per struct field.
-       For array types use a JSON array.
    * - ``access``
      - Yes
      - ``"READ_ONLY"``, ``"WRITE_ONLY"``, or ``"READ_WRITE"``.
-   * - ``namespace``
-     - No
-     - Optional C++ namespace for the generated global variable.
    * - ``version``
      - No
-     - Semantic version ``"major.minor.build"`` for the datapoint (default ``"0.0.0"``).
+     - Semantic version ``"major.minor.build"`` of the persisted datapoint value. Defaults to
+       ``"0.0.0"``.
+   * - ``namespace``
+     - No
+     - C++ namespace for the generated global variable. Defaults to the empty namespace.
    * - ``description``
      - No
-     - Human-readable description.
+     - Human-readable description. Defaults to no description.
+   * - ``default``
+     - No
+     - Explicit initial value. Without it, the generated datapoint uses value-initialization.
+       Struct values use objects with one key per field; nested structs use nested objects.
+       For arrays, the current generator repeats one element default to fill the array.
+   * - ``arraySize``
+     - No
+     - Positive array element count. If omitted, the datapoint is scalar (internal size ``0``).
    * - ``renamedFrom``
      - No
-     - Array of prior group-relative numeric IDs. Generated dispatch accepts these IDs for the datapoint.
+     - Prior group-relative numeric IDs. Defaults to ``[]``; generated lookup and dispatch accept
+       these IDs for the datapoint.
+   * - ``allowUpgrade``
+     - No
+     - Whether persistence restore may accept an older datapoint version. Defaults to ``false``.
+       Group-version upgrades are controlled separately by the group's ``allowUpgrade`` field.
    * - ``migration``
      - No
-     - Name of a byte-level C++ migration callback used when an allowed persistence upgrade changes payload size.
+     - Name of an application-defined byte-level C++ callback. Defaults to no callback; it is
+       called for an allowed datapoint upgrade only when the stored payload size differs.
+
+**VS Code authoring**
+
+Repository settings associate ``datapoints.json`` with
+``src/generator/datapoints.schema.json`` for JSON completion and validation. In a
+``datapoints.json`` file, use ``dlg-datapoint`` for a scalar, ``dlg-array`` for an
+array, ``dlg-struct-datapoint`` for a struct, or ``dlg-migration`` for a persistence
+migration snippet.
 
 Model Evolution
 ---------------
 
-Use ``renamedFrom`` when a datapoint keeps its type but moves to a new group-relative ID:
+Use ``renamedFrom`` when a datapoint moves to a new group-relative ID. It preserves old-ID
+lookup and dispatch; it does not change the datapoint version or convert stored values:
 
 .. code-block:: json
 
    {
-     "name": "temperature", "group": "CyclicGroup", "id": 12,
-     "renamedFrom": [4], "type": "int32_t", "access": "READ_WRITE", "version": "2.0.0"
+     "Datapoints": [
+       {
+         "name": "temperature",
+         "group": "CyclicGroup",
+         "id": 12,
+         "renamedFrom": [4],
+         "type": "int32_t",
+         "access": "READ_WRITE",
+         "version": "1.0.0"
+       }
+     ]
    }
 
-For a persisted type-size change, set ``allowUpgrade`` to ``true`` and declare ``migration``. The
-generator declares the callback in ``DataLayer::Migration``; the application must define it:
-
-.. code-block:: cpp
-
-   bool DataLayer::Migration::migrateTemperature(
-       const Version& sourceVersion,
-       std::span<const std::byte> source,
-       std::span<std::byte> destination) noexcept
-   {
-       // Decode source and write the destination representation.
-       return true;
-   }
-
-The callback must return ``false`` when it cannot migrate the supplied bytes.
+For a persisted format change, increase ``version``. If the new value has a different
+size and older values should still restore, set ``allowUpgrade`` to ``true`` and provide
+``migration``. The callback receives the stored version, source bytes, and destination
+bytes. It must write the converted destination and return ``false`` if it cannot migrate
+the supplied bytes. For equal-size payloads, an allowed older version is restored
+directly; the migration callback is not called.
 
 processors.json
 ---------------
