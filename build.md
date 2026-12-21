@@ -150,8 +150,11 @@ python src/generator/generator.py `
   --out_dir build `
   --template_dir src/template `
   --schema_dir src/generator `
-  --check
+  --validate-only
 ```
+
+Use `--check` instead to verify generated outputs, or `--dry-run` to list pending changes without
+writing files. `--check` returns status 1 when an expected output is missing or differs.
 
 Generate artifacts directly outside CMake:
 

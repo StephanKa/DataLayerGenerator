@@ -1,7 +1,12 @@
 """This generator will validate json defined JSON as model via a schema and generate according C++."""
-import json
-import os
 import sys
+
+if __name__ == '__main__' and {'--check', '--dry-run', '--validate-only'}.intersection(sys.argv[1:]):
+    sys.dont_write_bytecode = True
+
+import json
+import io
+import os
 import jsonschema
 import argparse
 from pathlib import Path
@@ -12,10 +17,10 @@ from jinja2 import Environment, FileSystemLoader
 from constants import PREFIX_MAP
 from validators import enum_validator, struct_validator, group_validator, data_point_validator, type_validator, processor_validator
 from validatorException import DatapointException
-from umlGenerator import generate_uml
-from overviewGenerator import generate_overview
+from umlGenerator import UML
+from overviewGenerator import Overview
 from modelMetadata import create_model_metadata
-from modelDocumentation import write_model_documentation
+from modelDocumentation import render_model_documentation
 
 GENERATED_FOLDER = '/generated/include'
 DOC_FOLDER = '/generated/doc'
@@ -170,8 +175,13 @@ def get_args():
     parser.add_argument('-c', '--schema_dir', required=True, help='Scheme directory where the schema.json is located.')
     parser.add_argument('-n', '--module_name', required=False, default='datalayer_example',
                         help='Python module name used in the generated pybind11 binding (default: datalayer_example).')
-    parser.add_argument('--check', action='store_true',
-                        help='Validate the model and print a machine-readable summary without generating files.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--validate-only', action='store_true',
+                      help='Validate the model and print a JSON summary without generating files.')
+    mode.add_argument('--check', action='store_true',
+                      help='Compare generated outputs without writing; exit 1 if any are missing or different.')
+    mode.add_argument('--dry-run', action='store_true',
+                      help='Report which generated files would be created, updated, or left unchanged.')
     if sys.version_info < (3, 9):
         parser.add_argument('-x', '--convert', action='store_true', help='flag for converting json to yaml')
     else:
@@ -255,6 +265,36 @@ def load_validated_model(model_dir, schema_dir):
     return {'enums': enums, 'types': types, 'groups': groups, 'structs': structs, 'data_points': data_points, 'processors': processors}
 
 
+def encode_output(content, encoding=None, newline=None):
+    """Encode generated text with the same newline and encoding rules as a text file."""
+    buffer = io.BytesIO()
+    with io.TextIOWrapper(buffer, encoding=encoding, newline=newline) as output:
+        output.write(content)
+        output.flush()
+        return buffer.getvalue()
+
+
+def update_outputs(output_directory, outputs, check=False, dry_run=False):
+    """Compare rendered outputs and optionally write only those whose bytes changed."""
+    changed = False
+    for relative_path, content in outputs.items():
+        path = Path(output_directory) / relative_path
+        try:
+            existing = path.read_bytes()
+        except FileNotFoundError:
+            status = 'create'
+        else:
+            status = 'unchanged' if existing == content else 'update'
+        if status != 'unchanged':
+            changed = True
+        if check or dry_run:
+            print(f'{status} {relative_path.as_posix()}')
+        elif status != 'unchanged':
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    return 1 if check and changed else 0
+
+
 def main(template_file_name, template_formatter_file_name, python_binding_file_name):
     """
     Execute all work for parsing and validating.
@@ -279,7 +319,7 @@ def main(template_file_name, template_formatter_file_name, python_binding_file_n
     perfect_hash_data = create_perfect_hash(data_points, groups)
     model_metadata = create_model_metadata(enums, groups, structs, data_points, types)
 
-    if args.check:
+    if args.validate_only:
         report = {
             'valid': True,
             'groups': len(groups),
@@ -290,67 +330,51 @@ def main(template_file_name, template_formatter_file_name, python_binding_file_n
             'processors': len(processors),
         }
         print(json.dumps(report, sort_keys=True))
-        return
+        return 0
 
-    for path in [f'{args.out_dir}{GENERATED_FOLDER}',
-                 f'{args.out_dir}{DOC_FOLDER}',
-                 f'{args.out_dir}{PYTHON_FOLDER}']:
-        if not os.path.exists(path):
-            os.makedirs(path)
-
-    with open(f'{args.out_dir}{DOC_FOLDER}/model-metadata.json', 'w', encoding='utf-8') as f:
-        json.dump(model_metadata, f, indent=2)
-
-    write_model_documentation(model, os.path.join(args.out_dir, DOC_FOLDER.lstrip('/'), 'model.rst'))
+    outputs = {}
+    include = Path(GENERATED_FOLDER.lstrip('/'))
+    doc = Path(DOC_FOLDER.lstrip('/'))
+    python = Path(PYTHON_FOLDER.lstrip('/'))
+    outputs[doc / 'model-metadata.json'] = encode_output(json.dumps(model_metadata, indent=2), encoding='utf-8')
+    outputs[doc / 'model.rst'] = encode_output(render_model_documentation(model), encoding='utf-8', newline='\n')
 
     template = env.get_template(template_file_name)
     output = template.render(enums=enums, groups=groups, structs=structs, data_points=data_points,
                              group_data_points_mapping=group_data_points_mapping, perfect_hash=perfect_hash_data,
                              prefix_map=PREFIX_MAP, types=types, processors=processors,
                              model_fingerprint=int(model_metadata['modelFingerprint']['value'], 16))
-    with open(f'{args.out_dir}{GENERATED_FOLDER}/datalayer.h', 'w') as f:
-        f.write(output)
+    outputs[include / 'datalayer.h'] = encode_output(output)
 
     template = env.get_template(template_formatter_file_name)
     struct_types = dict()
     for struct in structs:
         struct_types[struct['name']] = struct['parameter']
     output = template.render(structs=structs, data_points=data_points, struct_types=struct_types, enums=enums)
-    with open(f'{args.out_dir}{GENERATED_FOLDER}/formatter.h', 'w') as f:
-        f.write(output)
+    outputs[include / 'formatter.h'] = encode_output(output)
 
     template = env.get_template(python_binding_file_name)
     output = template.render(enums=enums, groups=groups, structs=structs, data_points=data_points,
                              group_data_points_mapping=group_data_points_mapping, prefix_map=PREFIX_MAP,
                              module_name=args.module_name)
-    with open(f'{args.out_dir}{PYTHON_FOLDER}/pythonBinding.cpp', 'w') as f:
-        f.write(output)
+    outputs[python / 'pythonBinding.cpp'] = encode_output(output)
 
     template = env.get_template('rtt.py.jinja2')
     rtt_datapoints = create_rtt_datapoints(data_points, groups, enums, types)
     output = template.render(rtt_datapoints=rtt_datapoints,
                              debug_datapoints=[data_point for data_point in rtt_datapoints
                                                if data_point['access'] != 'WRITE_ONLY'])
-    with open(f'{args.out_dir}{PYTHON_FOLDER}/rtt.py', 'w', encoding='utf-8') as f:
-        f.write(output)
+    outputs[python / 'rtt.py'] = encode_output(output, encoding='utf-8')
 
     template = env.get_template('modelTests.h.jinja2')
     output = template.render(metadata=model_metadata)
-    generated_test_directory = f'{args.out_dir}/generated/test'
-    if not os.path.exists(generated_test_directory):
-        os.makedirs(generated_test_directory)
-    with open(f'{generated_test_directory}/modelTests.h', 'w', encoding='utf-8') as f:
-        f.write(output)
+    outputs[Path('generated/test/modelTests.h')] = encode_output(output, encoding='utf-8')
 
-    generate_uml(enums=enums, structs=structs, datapoints=data_points, types=types,
-                 out_dir=f'{args.out_dir}/{DOC_FOLDER}')
-
-    group_ids = dict()
-    for group in groups:
-        group_ids[group['name']] = int(group['baseId'], 0)
-
-    generate_overview(path=f'{args.out_dir}/{DOC_FOLDER}', group_ids=group_ids, data_point_id=data_points)
+    outputs[doc / 'overview.plantuml'] = encode_output(str(UML(enums, structs, data_points, types)), encoding='utf-8')
+    group_ids = {group['name']: int(group['baseId'], 0) for group in groups}
+    outputs[doc / 'overview.csv'] = encode_output(str(Overview(group_ids, data_points)))
+    return update_outputs(args.out_dir, outputs, check=args.check, dry_run=args.dry_run)
 
 
 if __name__ == '__main__':
-    main('datalayer.h.jinja2', 'customFormatter.h.jinja2', 'pythonBinding.jinja2')
+    sys.exit(main('datalayer.h.jinja2', 'customFormatter.h.jinja2', 'pythonBinding.jinja2'))

@@ -55,7 +55,18 @@ Arguments:
    * - ``--convert``
      - Convert JSON model files to YAML (Python ≥ 3.9: ``--convert`` / ``--no-convert``).
    * - ``--check``
-     - Validate the model and print a JSON summary without writing generated files. Suitable for CI.
+     - Render and compare expected output files without writing. Exit with status 1 if any are missing
+       or differ; status 0 means they match.
+   * - ``--dry-run``
+     - Report each expected file as ``create``, ``update``, or ``unchanged`` without writing; differences
+       alone do not cause failure.
+   * - ``--validate-only``
+     - Validate the model and print a JSON summary without rendering or writing generated files.
+
+``--check``, ``--dry-run``, and ``--validate-only`` are mutually exclusive. ``--check`` previously
+performed validation only; use ``--validate-only`` to retain that behavior. Both comparison modes
+inspect the files listed below, but do not report or remove unrelated files in the output directory.
+Normal generation writes only files whose bytes have changed, preserving unchanged file timestamps.
 
 Local Model Editor
 ------------------

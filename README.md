@@ -184,8 +184,12 @@ Validate a model in CI without writing generated files:
 ```bash
 python src/generator/generator.py \
   --model_dir src/model --out_dir build --template_dir src/template \
-  --schema_dir src/generator --check
+  --schema_dir src/generator --validate-only
 ```
+
+Use `--check` to compare generated output without writing, or `--dry-run` to list pending changes.
+Normal generation leaves unchanged files untouched. See the [generator guide](docs/generator.rst)
+for exit codes and migration from the previous `--check` behavior.
 
 For a local browser UI to author canonical JSON models, install the generator requirements and run:
 

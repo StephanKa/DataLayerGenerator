@@ -1,7 +1,12 @@
 """Test suite for generator utility functions (create_group_data_point_dict)."""
 import sys
 import os
+import json
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src/')))
 import generator  # noqa: F401 — ensures src/generator/ is appended to sys.path
@@ -9,6 +14,7 @@ import generator.generator as _gen_module  # loads generator.py submodule explic
 create_group_data_point_dict = _gen_module.create_group_data_point_dict
 create_perfect_hash = _gen_module.create_perfect_hash
 perfect_hash = _gen_module.perfect_hash
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestCreateGroupDataPointDict(unittest.TestCase):
@@ -151,6 +157,131 @@ class TestCreatePerfectHash(unittest.TestCase):
 
         with self.assertRaises(_gen_module.DatapointException):
             create_perfect_hash(data_points, groups)
+
+
+class TestGeneratorCli(unittest.TestCase):
+    """Exercise output checking and incremental generation through the CLI."""
+
+    def setUp(self):
+        """Create an isolated output directory for each CLI test."""
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.output = Path(self.temporary_directory.name) / 'output'
+
+    def run_generator(self, *flags, model_dir=None):
+        """Run the generator against the example model and capture its output."""
+        return subprocess.run([
+            sys.executable, str(ROOT / 'src/generator/generator.py'),
+            '--model_dir', str(model_dir or ROOT / 'src/model'),
+            '--out_dir', str(self.output),
+            '--template_dir', str(ROOT / 'src/template'),
+            '--schema_dir', str(ROOT / 'src/generator'),
+            *flags,
+        ], capture_output=True, text=True)
+
+    def test_validation_and_missing_outputs_do_not_write(self):
+        """Validation-only succeeds; check and dry-run report missing outputs without creating them."""
+        validation = self.run_generator('--validate-only')
+        self.assertEqual(validation.returncode, 0, validation.stderr)
+        self.assertTrue(json.loads(validation.stdout)['valid'])
+        self.assertFalse(self.output.exists())
+
+        checked = self.run_generator('--check')
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        self.assertIn('create generated/include/datalayer.h', checked.stdout.replace('\\', '/'))
+        dry_run = self.run_generator('--dry-run')
+        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+        self.assertIn('create generated/include/datalayer.h', dry_run.stdout.replace('\\', '/'))
+        self.assertFalse(self.output.exists())
+
+    def test_incremental_generation_and_check_cover_every_output(self):
+        """Unchanged files keep timestamps while missing and modified files are reported and repaired."""
+        generated = self.run_generator()
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        files = sorted(path for path in self.output.rglob('*') if path.is_file())
+        self.assertEqual(len(files), 9)
+        expected = {path: path.read_bytes() for path in files}
+        for path in files:
+            os.utime(path, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        timestamps = {path: path.stat().st_mtime_ns for path in files}
+
+        unchanged = self.run_generator()
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in files}, timestamps)
+        self.assertEqual(self.run_generator('--check').returncode, 0)
+
+        changed_option = self.run_generator('--dry-run', '--module_name', 'different_module')
+        self.assertEqual(changed_option.returncode, 0, changed_option.stderr)
+        self.assertIn('update generated/datalayer_example/pythonBinding.cpp', changed_option.stdout.replace('\\', '/'))
+        self.assertEqual({path: path.stat().st_mtime_ns for path in files}, timestamps)
+        self.assertEqual(self.run_generator('--check', '--module_name', 'different_module').returncode, 1)
+
+        modified = self.output / 'generated/include/datalayer.h'
+        missing = self.output / 'generated/doc/overview.plantuml'
+        modified.write_bytes(b'outdated')
+        missing.unlink()
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files if path.exists()}
+        checked = self.run_generator('--check')
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        dry_run = self.run_generator('--dry-run')
+        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+        report = dry_run.stdout.replace('\\', '/')
+        self.assertIn('update generated/include/datalayer.h', report)
+        self.assertIn('create generated/doc/overview.plantuml', report)
+        self.assertIn('unchanged generated/include/formatter.h', report)
+        self.assertFalse(missing.exists())
+        self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in before}, before)
+
+        repaired = self.run_generator()
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual({path: path.read_bytes() for path in files}, expected)
+        for path in files:
+            if path not in (modified, missing):
+                self.assertEqual(path.stat().st_mtime_ns, timestamps[path])
+        self.assertEqual(self.run_generator('--check').returncode, 0)
+
+        unrelated = self.output / 'generated/custom.txt'
+        unrelated.write_bytes(b'user data')
+        self.assertEqual(self.run_generator('--check').returncode, 0)
+        self.assertEqual(self.run_generator().returncode, 0)
+        self.assertEqual(unrelated.read_bytes(), b'user data')
+
+        for path in files:
+            path.write_bytes(b'outdated')
+        checked = self.run_generator('--check')
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        reported = checked.stdout.replace('\\', '/').splitlines()
+        self.assertEqual(len(reported), len(files))
+        for path in files:
+            self.assertIn(f'update {path.relative_to(self.output).as_posix()}', reported)
+
+    def test_invalid_model_does_not_write_in_dry_run(self):
+        """Invalid input fails before any output directory is created."""
+        model = Path(self.temporary_directory.name) / 'invalid'
+        model.mkdir()
+        (model / 'groups.json').write_text('{"Groups": "invalid"}', encoding='utf-8')
+        result = self.run_generator('--dry-run', model_dir=model)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('jsonschema', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_read_only_modes_do_not_create_python_bytecode(self):
+        """Check, dry-run, and validation do not leave bytecode beside generator modules."""
+        generator = Path(self.temporary_directory.name) / 'generator'
+        shutil.copytree(ROOT / 'src/generator', generator, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        before = {path.relative_to(generator) for path in generator.rglob('*')}
+        for flag, returncode in (('--dry-run', 0), ('--check', 1), ('--validate-only', 0)):
+            result = subprocess.run([
+                sys.executable, str(generator / 'generator.py'),
+                '--model_dir', str(ROOT / 'src/model'),
+                '--out_dir', str(self.output),
+                '--template_dir', str(ROOT / 'src/template'),
+                '--schema_dir', str(generator),
+                flag,
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, returncode, result.stderr)
+            self.assertEqual({path.relative_to(generator) for path in generator.rglob('*')}, before)
+            self.assertFalse(self.output.exists())
 
 
 if __name__ == '__main__':

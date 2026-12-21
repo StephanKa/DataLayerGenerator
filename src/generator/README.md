@@ -23,15 +23,21 @@ Validate a model without writing generated files:
   --out_dir build `
   --template_dir src\template `
   --schema_dir src\generator `
-  --check
+  --validate-only
 ```
 
-Remove `--check` to generate C++ headers, formatter support, optional Python bindings, and model
+Remove `--validate-only` to generate C++ headers, formatter support, optional Python bindings, and model
 documentation. Generation also writes ``generated/doc/model-metadata.json`` for host tools and
 ``generated/test/modelTests.h`` with Catch2 test vectors for IDs, legacy IDs, access permissions,
 serialization sizes, type range boundaries, and group persistence metadata. Model directories can
 contain JSON, YAML, or a mix of both; the generator merges all supported files before schema and
 semantic validation.
+
+Use `--check` to compare all expected generated files without writing; it exits with status 1 when
+files are missing or differ. Use `--dry-run` to list each file as `create`, `update`, or `unchanged`
+without writing. Normal generation preserves unchanged files and their timestamps. These modes do
+not remove or report unrelated output files. The former validation-only `--check` is now
+`--validate-only`.
 
 ## Model Compatibility Report
 
