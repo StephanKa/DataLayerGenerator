@@ -10,6 +10,40 @@ Both adapters use the in-memory representation of the value. Peers must therefor
 floating-point representation, struct layout, and model versions. For interoperable protocols, define
 an application-level payload encoding before sending values to another architecture.
 
+OPC UA, CoAP, and REST/JSON
+---------------------------
+
+The optional server-side bridges expose typed dispatcher reads and writes to application-provided
+protocol implementations. Enable ``ENABLE_OPCUA_ADAPTER``, ``ENABLE_COAP_ADAPTER``, or
+``ENABLE_REST_JSON_ADAPTER`` in CMake, or the corresponding ``with_opcua_adapter``,
+``with_coap_adapter``, or ``with_rest_json_adapter`` Conan option. All three default to off.
+For header-only integration without these build systems, define the corresponding
+``USE_OPCUA_ADAPTER``, ``USE_COAP_ADAPTER``, or ``USE_REST_JSON_ADAPTER`` macro consistently.
+
+Include ``opcUaAdapter.h``, ``coapAdapter.h``, or ``restJsonAdapter.h`` and construct
+``DataLayer::OpcUa::Adapter``, ``DataLayer::Coap::Adapter``, or
+``DataLayer::RestJson::Adapter`` with a dispatcher and an application-owned codec. Both objects
+must outlive the adapter. The codec supplies ``bool encode(const T&, Response&)`` and
+``bool decode(const Request&, T&)`` for each value and payload type used by the application.
+For example, with an application-defined JSON codec and payload types:
+
+.. code-block:: cpp
+
+   DataLayer::RestJson::Adapter adapter{ Dispatcher, jsonCodec };
+   auto readStatus = adapter.read<Temperature>(temperature.getId(), jsonResponse);
+   auto writeStatus = adapter.write<Temperature>(temperature.getId(), jsonRequest);
+
+The caller selects the exact model type and maps protocol identifiers to current or legacy
+datapoint IDs. Reads reject unknown, unreadable, or type-mismatched datapoints; writes decode first,
+then use the dispatcher to enforce type, access, and range checks. The shared
+``DataLayer::Transport::Result`` reports ``ok``, ``readRejected``, ``invalidPayload``,
+``writeRejected``, or ``encodeFailed``. A failed decode does not write; a failed encode may have
+modified the response. Codec exceptions propagate to the caller.
+
+Applications own the protocol stack, network routing, authentication, transport security,
+protocol-status translation, and payload codecs (including JSON). These bridges do not implement
+protocol servers or claim interoperability with any particular stack.
+
 Trace Hooks
 -----------
 
@@ -26,8 +60,9 @@ No trace calls are compiled when the option is disabled.
 
 Rejected mapping/dispatcher writes emit ``WriteRejected``; direct range failures emit
 ``RangeRejected``; failed group serialization/deserialization emits ``PersistenceError``; and each
-CAN or MQTT publish/apply operation emits ``Transport``. ``detail`` contains the corresponding
-``RangeCheck``, ``SerializationError``, CAN ``Result``, or MQTT ``Result`` enum value.
+CAN or MQTT publish/apply operation and each OPC UA, CoAP, or REST/JSON bridge operation emits
+``Transport``. ``detail`` contains the corresponding ``RangeCheck``, ``SerializationError``,
+CAN or MQTT ``Result``, or ``DataLayer::Transport::Result`` enum value.
 
 Change Notifications
 --------------------

@@ -13,7 +13,7 @@ namespace DataLayer::Trace
         RangeRejected,
         /// A group serialization or deserialization operation failed.
         PersistenceError,
-        /// A CAN or MQTT publish/apply operation was attempted.
+        /// A transport adapter operation was attempted.
         Transport
     };
 
@@ -27,7 +27,13 @@ namespace DataLayer::Trace
         /// CAN adapter.
         Can,
         /// MQTT adapter.
-        Mqtt
+        Mqtt,
+        /// OPC UA adapter.
+        OpcUa,
+        /// CoAP adapter.
+        Coap,
+        /// REST/JSON adapter.
+        RestJson
     };
 
     /// Compact trace event passed to the application hook.

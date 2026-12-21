@@ -23,11 +23,17 @@ class DataLayerGeneratorConan(ConanFile):
     options = {
         'with_fmt': [True, False],
         'with_file_persistence': [True, False],
+        'with_opcua_adapter': [True, False],
+        'with_coap_adapter': [True, False],
+        'with_rest_json_adapter': [True, False],
         'with_tests': [True, False],
     }
     default_options = {
         'with_fmt': True,
         'with_file_persistence': True,
+        'with_opcua_adapter': False,
+        'with_coap_adapter': False,
+        'with_rest_json_adapter': False,
         'with_tests': False,
         'fmt/*:header_only': True,
     }
@@ -75,6 +81,9 @@ class DataLayerGeneratorConan(ConanFile):
         tc.variables['ENABLE_PYBIND11'] = False
         tc.variables['ENABLE_FMT'] = self.options.with_fmt
         tc.variables['ENABLE_FILE_PERSISTENCE'] = self.options.with_file_persistence
+        tc.variables['ENABLE_OPCUA_ADAPTER'] = self.options.with_opcua_adapter
+        tc.variables['ENABLE_COAP_ADAPTER'] = self.options.with_coap_adapter
+        tc.variables['ENABLE_REST_JSON_ADAPTER'] = self.options.with_rest_json_adapter
         tc.generate()
         deps = CMakeDeps(self)
         deps.generate()
@@ -107,3 +116,9 @@ class DataLayerGeneratorConan(ConanFile):
             self.cpp_info.defines.append('USE_FMT')
         if self.options.with_file_persistence:
             self.cpp_info.defines.append('USE_FILE_PERSISTENCE')
+        if self.options.with_opcua_adapter:
+            self.cpp_info.defines.append('USE_OPCUA_ADAPTER')
+        if self.options.with_coap_adapter:
+            self.cpp_info.defines.append('USE_COAP_ADAPTER')
+        if self.options.with_rest_json_adapter:
+            self.cpp_info.defines.append('USE_REST_JSON_ADAPTER')

@@ -10,10 +10,13 @@ void captureTrace(const DataLayer::Trace::Record &record) noexcept;
 
 #include <catch2/catch_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <coapAdapter.h>
 #include <filesystem>
 #include <fstream>
 #include <include/datalayer.h>
 #include <journalBackend.h>
+#include <opcUaAdapter.h>
+#include <restJsonAdapter.h>
 #include <test/modelTests.h>
 
 #ifdef USE_IPO_PROCESSORS
@@ -218,6 +221,105 @@ namespace
     using TestJournal = DataLayer::Persistence::JournalBackend<SimulatedJournalDevice, 3, SimulatedJournalDevice::SlotBytes>;
     static_assert(DataLayer::Persistence::StorageBackend<TestJournal>);
 
+#if defined(USE_OPCUA_ADAPTER) || defined(USE_COAP_ADAPTER) || defined(USE_REST_JSON_ADAPTER)
+    constexpr bool operator==(const Temperature &lhs, const Temperature &rhs);
+
+    template<typename T>
+    struct ProtocolValue
+    {
+        T value{};
+    };
+
+    struct ProtocolCodec
+    {
+        bool failEncode{};
+        bool failDecode{};
+
+        template<typename T>
+        [[nodiscard]] bool encode(const T &value, ProtocolValue<T> &output) const
+        {
+            if (failEncode)
+            {
+                return false;
+            }
+            output.value = value;
+            return true;
+        }
+
+        template<typename T>
+        [[nodiscard]] bool decode(const ProtocolValue<T> &input, T &value) const
+        {
+            if (failDecode)
+            {
+                return false;
+            }
+            value = input.value;
+            return true;
+        }
+    };
+
+    void testTransportAdapter(const auto &adapter, ProtocolCodec &codec, [[maybe_unused]] DataLayer::Trace::Source source)
+    {
+        using DataLayer::Transport::Result;
+        const auto initial = test();
+        const auto initialRange = rangeAlias();
+        constexpr Temperature desired{ .raw = 812, .value = 8.12F };
+
+        SECTION("reads and writes typed values through the dispatcher")
+        {
+            ProtocolValue<Temperature> response{};
+#ifdef USE_TRACE_HOOKS
+            traceRecordCount = 0;
+#endif
+            REQUIRE(adapter.template read<Temperature>(test.getId(), response) == Result::ok);
+            REQUIRE((response.value == initial));
+#ifdef USE_TRACE_HOOKS
+            REQUIRE(traceRecordCount == 1);
+            REQUIRE(traceRecords[0].source == source);
+            REQUIRE(traceRecords[0].kind == DataLayer::Trace::EventKind::Transport);
+#endif
+            REQUIRE(adapter.template write<Temperature>(test.getId(), ProtocolValue<Temperature>{ desired }) == Result::ok);
+            REQUIRE((test() == desired));
+            REQUIRE(adapter.template read<Temperature>(DefaultGroupInfo.baseId + 6, response) == Result::ok);
+            REQUIRE((response.value == desired));
+        }
+
+        SECTION("rejects unreadable, unknown, and mismatched datapoints")
+        {
+            ProtocolValue<Temperature> response{ desired };
+            REQUIRE(adapter.template read<Temperature>(testWithoutDefaultValueWriteOnly.getId(), response) == Result::readRejected);
+            REQUIRE(adapter.template read<Temperature>(0xffffffffU, response) == Result::readRejected);
+            REQUIRE((response.value == desired));
+            ProtocolValue<uint32_t> wrongType{};
+            REQUIRE(adapter.template read<uint32_t>(test.getId(), wrongType) == Result::readRejected);
+            REQUIRE(adapter.template write<uint32_t>(test.getId(), ProtocolValue<uint32_t>{ 7 }) == Result::writeRejected);
+            REQUIRE((test() == initial));
+        }
+
+        SECTION("rejects read-only and out-of-range writes")
+        {
+            const auto readOnly = testWithoutDefaultValue();
+            REQUIRE(adapter.template write<Temperature>(testWithoutDefaultValue.getId(), ProtocolValue<Temperature>{ desired }) == Result::writeRejected);
+            REQUIRE((testWithoutDefaultValue() == readOnly));
+            REQUIRE(adapter.template write<RangeAlias>(rangeAlias.getId(), ProtocolValue<RangeAlias>{ RangeAlias{ 1 } }) == Result::writeRejected);
+            REQUIRE(rangeAlias().value == initialRange.value);
+        }
+
+        SECTION("surfaces codec failures without writing datapoints")
+        {
+            ProtocolValue<Temperature> response{};
+            codec.failEncode = true;
+            REQUIRE(adapter.template read<Temperature>(test.getId(), response) == Result::encodeFailed);
+            codec.failDecode = true;
+            REQUIRE(adapter.template write<Temperature>(test.getId(), ProtocolValue<Temperature>{ desired }) == Result::invalidPayload);
+            REQUIRE((test() == initial));
+        }
+
+        test = initial;
+        rangeAlias = initialRange;
+    }
+#endif
+
     void updateJournalPayload(SimulatedJournalDevice &device, size_t slot, const auto &update)
     {
         constexpr size_t headerOffset = sizeof(uint32_t);
@@ -249,6 +351,33 @@ namespace
         return (lhs.raw == rhs.raw) && (static_cast<double>(std::fabs(lhs.value - rhs.value)) <= EPSILON);
     }
 }// namespace
+
+#ifdef USE_OPCUA_ADAPTER
+TEST_CASE("OPC UA server adapter")
+{
+    ProtocolCodec codec;
+    DataLayer::OpcUa::Adapter adapter{ Dispatcher, codec };
+    testTransportAdapter(adapter, codec, DataLayer::Trace::Source::OpcUa);
+}
+#endif
+
+#ifdef USE_COAP_ADAPTER
+TEST_CASE("CoAP server adapter")
+{
+    ProtocolCodec codec;
+    DataLayer::Coap::Adapter adapter{ Dispatcher, codec };
+    testTransportAdapter(adapter, codec, DataLayer::Trace::Source::Coap);
+}
+#endif
+
+#ifdef USE_REST_JSON_ADAPTER
+TEST_CASE("REST JSON server adapter")
+{
+    ProtocolCodec codec;
+    DataLayer::RestJson::Adapter adapter{ Dispatcher, codec };
+    testTransportAdapter(adapter, codec, DataLayer::Trace::Source::RestJson);
+}
+#endif
 
 TEST_CASE("Test datapoints")
 {

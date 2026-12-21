@@ -14,7 +14,7 @@ applications.
 You describe your data model in JSON or YAML files. The generator produces a single `datalayer.h`
 header that contains fully type-safe `constinit` datapoint globals, with access control enforced at
 compile time, optional range checking, robust file persistence, change callbacks, optional `fmt`
-formatters, optional Python bindings, and dependency-free MQTT/CAN adapter boundaries.
+formatters, optional Python bindings, and dependency-free transport adapter boundaries.
 
 ---
 
@@ -29,7 +29,7 @@ formatters, optional Python bindings, and dependency-free MQTT/CAN adapter bound
 | **Versioning & migration** | Groups and datapoints carry versions; legacy IDs and byte-level migration callbacks support model evolution |
 | **Persistence** | `DLG2` records protect headers and data with CRC32, read legacy `DLG1`, and support optional rotating-slot recovery for suitable devices (`-DENABLE_FILE_PERSISTENCE=ON`) |
 | **Change callbacks** | Optional allocation-free callback invoked after a successful datapoint write |
-| **Transport boundaries** | Dependency-free typed MQTT and CAN/CAN-FD adapters; applications supply the broker client or CAN driver |
+| **Transport boundaries** | Dependency-free MQTT, CAN/CAN-FD, OPC UA, CoAP, and REST/JSON bridges; applications supply protocol stacks and codecs |
 | **fmt support** | Auto-generated `fmt::formatter<>` for all custom structs and enums (`-DENABLE_FMT=ON`) |
 | **Python bindings** | Auto-generated `pybind11` module (`-DENABLE_PYBIND11=ON`) |
 | **SEGGER RTT monitoring** | Generated PyLink reader decodes model-specific RTT datapoint frames without address-based coupling |
@@ -266,6 +266,9 @@ CMake to choose a different import name.
 | `ENABLE_TRANSACTIONAL_UPDATES` | `OFF` | Enable all-or-none group update batches; compiles with `-DUSE_TRANSACTIONAL_UPDATES` |
 | `ENABLE_TRACE_HOOKS` | `OFF` | Enable compile-time trace hook call sites; compiles with `-DUSE_TRACE_HOOKS` |
 | `ENABLE_IPO_PROCESSORS` | `OFF` | Enable generated input-process-output processor wrappers; compiles with `-DUSE_IPO_PROCESSORS` |
+| `ENABLE_OPCUA_ADAPTER` | `OFF` | Enable the application-owned OPC UA server bridge |
+| `ENABLE_COAP_ADAPTER` | `OFF` | Enable the application-owned CoAP server bridge |
+| `ENABLE_REST_JSON_ADAPTER` | `OFF` | Enable the application-owned REST/JSON server bridge |
 | `ENABLE_PYBIND11` | `OFF` | Build pybind11 Python module |
 | `PYBIND11_DISABLE_EXTRAS` | `OFF` | Disable pybind11 LTO/strip extras for faster development builds |
 | `ENABLE_TESTING` | `ON` | Build Catch2 test suite |
@@ -324,6 +327,10 @@ test4.setChangeCallback(onTemperature, applicationContext);
 Implement `DataLayer::Mqtt::Client` or `DataLayer::Can::Bus`, then use the typed adapter to publish
 values and apply validated incoming writes. CAN defaults to an 8-byte payload; instantiate
 `DataLayer::Can::Adapter<decltype(Dispatcher), 64>` for CAN FD.
+
+The separately opt-in OPC UA, CoAP, and REST/JSON server bridges use application-provided codecs
+and dispatch validated typed reads and writes. The application owns the server stack, routing,
+authentication, and protocol-status mapping. See [transport documentation](docs/transport.rst).
 
 ---
 

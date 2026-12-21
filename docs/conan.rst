@@ -34,6 +34,15 @@ Conan Options
    * - ``with_file_persistence``
      - ``True``
      - Propagate ``-DUSE_FILE_PERSISTENCE`` to consumers.
+   * - ``with_opcua_adapter``
+     - ``False``
+     - Enable the OPC UA server bridge and propagate ``-DUSE_OPCUA_ADAPTER``.
+   * - ``with_coap_adapter``
+     - ``False``
+     - Enable the CoAP server bridge and propagate ``-DUSE_COAP_ADAPTER``.
+   * - ``with_rest_json_adapter``
+     - ``False``
+     - Enable the REST/JSON server bridge and propagate ``-DUSE_REST_JSON_ADAPTER``.
    * - ``with_tests``
      - ``False``
      - Add Catch2 only for project test builds. It is not a consumer runtime requirement.
@@ -87,8 +96,9 @@ The ``DataLayerGenerator::DataLayerGenerator`` INTERFACE target:
 
 - Adds ``src/include/`` (the framework headers) to the consumer's include path.
 - The repository's CMake project configures C++23; the shipped headers are consumed as an interface target.
-- Propagates ``USE_FMT`` and/or ``USE_FILE_PERSISTENCE`` defines when the corresponding Conan options
-  are enabled.
+- Propagates the corresponding ``USE_*`` defines when Conan feature options are enabled. The
+  optional protocol bridges require application-provided stacks and codecs; see
+  :doc:`transport` for their boundaries.
 
 Building the Documentation
 ---------------------------

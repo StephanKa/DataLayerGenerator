@@ -255,6 +255,8 @@ cmake --preset windows-2022-debug `
 ```
 
 Common options are `ENABLE_TESTING`, `ENABLE_DOCS`, `ENABLE_FILE_PERSISTENCE`, `ENABLE_FMT`, `ENABLE_PYBIND11`, `ENABLE_FUZZING`, and the sanitizer options in `cmake/Options.cmake`.
+The dependency-free server bridges are independently enabled with `ENABLE_OPCUA_ADAPTER`,
+`ENABLE_COAP_ADAPTER`, and `ENABLE_REST_JSON_ADAPTER`; all default to `OFF`.
 
 ## ARM Cross Build
 
