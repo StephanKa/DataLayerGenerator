@@ -134,7 +134,13 @@ def create_compatibility_report(previous, current):
 def load_metadata(model_dir, schema_dir):
     """Load a model through the normal validation pipeline and return its catalog."""
     model = load_validated_model(model_dir, schema_dir)
-    return create_model_metadata(**model)
+    return create_model_metadata(
+        model['enums'],
+        model['groups'],
+        model['structs'],
+        model['data_points'],
+        model['types'],
+    )
 
 
 def main():

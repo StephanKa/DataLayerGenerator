@@ -15,9 +15,12 @@ void captureTrace(const DataLayer::Trace::Record &record) noexcept;
 #include <fstream>
 #include <include/datalayer.h>
 #include <journalBackend.h>
+#include <limits>
 #include <opcUaAdapter.h>
 #include <restJsonAdapter.h>
+#include <span>
 #include <test/modelTests.h>
+#include <utility>
 
 #ifdef USE_IPO_PROCESSORS
 void DataLayer::Ipo::Application::updateTestProcessor() noexcept
@@ -1426,10 +1429,11 @@ TEST_CASE("Persistence recovery and transactional restore")
         REQUIRE(DefaultGroup.serializeGroup(backend).result);
         DataLayer::Persistence::Header current{};
         std::memcpy(&current, backend.bytes.data(), sizeof(current));
-        DataLayer::Persistence::LegacyHeader legacy{ .groupId = current.groupId, .groupVersion = current.groupVersion, .checksum = current.checksum };
+        const DataLayer::Persistence::LegacyHeader legacy{ .groupId = current.groupId, .groupVersion = current.groupVersion, .checksum = current.checksum };
         ByteBuffer bytes;
         DataLayer::Persistence::append(bytes, legacy);
-        bytes.insert(bytes.end(), backend.bytes.begin() + sizeof(current), backend.bytes.end());
+        const auto currentSize = sizeof(current);
+        bytes.insert(bytes.end(), std::next(backend.bytes.begin(), static_cast<ByteBuffer::difference_type>(currentSize)), backend.bytes.end());
         backend.bytes = std::move(bytes);
         REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
         REQUIRE(DefaultGroup.deserializeGroup(backend).result);
@@ -1447,13 +1451,13 @@ TEST_CASE("Persistence recovery and transactional restore")
         {
             lastOffset = offset;
             DataLayer::Persistence::RecordHeader record{};
-            std::memcpy(&record, backend.bytes.data() + offset, sizeof(record));
+            std::memcpy(&record, std::span{ backend.bytes }.subspan(offset).data(), sizeof(record));
             offset += sizeof(record) + record.payloadSize;
         }
         DataLayer::Persistence::RecordHeader last{};
-        std::memcpy(&last, backend.bytes.data() + lastOffset, sizeof(last));
+        std::memcpy(&last, std::span{ backend.bytes }.subspan(lastOffset).data(), sizeof(last));
         last.payloadSize = static_cast<uint32_t>(backend.bytes.size());
-        std::memcpy(backend.bytes.data() + lastOffset, &last, sizeof(last));
+        std::memcpy(std::span{ backend.bytes }.subspan(lastOffset).data(), &last, sizeof(last));
         refreshChecksum(backend.bytes);
         REQUIRE(test.set(changed) == DataLayer::Detail::RangeCheck::ok);
         const auto beforeArray = arrayTest2();
@@ -1541,10 +1545,10 @@ TEST_CASE("Persistence recovery and transactional restore")
         REQUIRE(DefaultGroup.serializeGroup(journal).result);
         DataLayer::Persistence::JournalSlotHeader header{};
         constexpr auto offset = sizeof(uint32_t);
-        std::memcpy(&header, device.slots[1].data() + offset, sizeof(header));
+        std::memcpy(&header, std::span{ device.slots.at(1) }.subspan(offset).data(), sizeof(header));
         ++header.sequence;
         header.headerChecksum = DataLayer::Persistence::journalHeaderCrc(header);
-        std::memcpy(device.slots[1].data() + offset, &header, sizeof(header));
+        std::memcpy(std::span{ device.slots.at(1) }.subspan(offset).data(), &header, sizeof(header));
         REQUIRE(DefaultGroup.deserializeGroup(journal).result);
         REQUIRE((test() == saved));
     }
@@ -1572,9 +1576,9 @@ TEST_CASE("Persistence recovery and transactional restore")
                 {
                     DataLayer::Persistence::RecordHeader record{};
                     constexpr auto offset = sizeof(DataLayer::Persistence::Header);
-                    std::memcpy(&record, payload.data() + offset, sizeof(record));
+                    std::memcpy(&record, std::span{ payload }.subspan(offset).data(), sizeof(record));
                     record.version.major = std::numeric_limits<uint32_t>::max();
-                    std::memcpy(payload.data() + offset, &record, sizeof(record));
+                    std::memcpy(std::span{ payload }.subspan(offset).data(), &record, sizeof(record));
                     refreshChecksum(payload);
                 }
             });
@@ -1602,7 +1606,8 @@ TEST_CASE("Persistence recovery and transactional restore")
         TestJournal first{ initial };
         REQUIRE(test.set(saved) == DataLayer::Detail::RangeCheck::ok);
         REQUIRE(DefaultGroup.serializeGroup(first).result);
-        for (size_t operation = 0; operation < 15; ++operation)
+        constexpr size_t InterruptedWriteCount = 15;
+        for (size_t operation = 0; operation < InterruptedWriteCount; ++operation)
         {
             auto device = initial;
             device.failAt = device.calls + operation;

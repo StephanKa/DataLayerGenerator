@@ -138,17 +138,17 @@ jobs:
       matrix:
         include:
           - variant: default-features
-            with_fmt: true
-            with_file_persistence: true
-            with_adapters: false
+            with_fmt: True
+            with_file_persistence: True
+            with_adapters: False
           - variant: minimal-features
-            with_fmt: false
-            with_file_persistence: false
-            with_adapters: false
+            with_fmt: False
+            with_file_persistence: False
+            with_adapters: False
           - variant: optional-adapters
-            with_fmt: false
-            with_file_persistence: true
-            with_adapters: true
+            with_fmt: False
+            with_file_persistence: True
+            with_adapters: True
     steps:
       - uses: actions/checkout@v7
         with:
@@ -245,7 +245,7 @@ jobs:
         run: >-
           cmake --preset gcc-14-release
           -DENABLE_COVERAGE=ON
-          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+          -DPython_EXECUTABLE:FILEPATH="$GITHUB_WORKSPACE/.venv/bin/python"
       - name: Build and test C++ coverage targets
         run: |
           cmake --build --preset gcc-14-release
@@ -255,6 +255,7 @@ jobs:
           mkdir -p build/coverage/cpp
           gcovr --root . \
             --object-directory build/release/gcc-14-release \
+            --gcov-executable gcov-14 \
             --filter 'src/include/' \
             --xml-pretty --output build/coverage/cpp/coverage.xml \
             --html-details build/coverage/cpp/index.html \
@@ -388,7 +389,7 @@ jobs:
           -DENABLE_FMT=OFF
           -DENABLE_FILE_PERSISTENCE=ON
           -DENABLE_FUZZING=ON
-          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+          -DPython_EXECUTABLE:FILEPATH="$GITHUB_WORKSPACE/.venv/bin/python"
       - name: Build and run bounded fuzz session
         run: |
           cmake --build build/fuzz --target journal_backend_fuzz
@@ -450,7 +451,7 @@ jobs:
       - name: Configure
         run: >-
           cmake --preset clang-21-debug
-          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+          -DPython_EXECUTABLE:FILEPATH="$GITHUB_WORKSPACE/.venv/bin/python"
           -DENABLE_CPPCHECK=ON -DENABLE_CLANG_TIDY=ON -DENABLE_INCLUDE_WHAT_YOU_USE=ON
           -DENABLE_COVERAGE=OFF -DENABLE_SANITIZER_ADDRESS=OFF
           -DENABLE_SANITIZER_LEAK=OFF -DENABLE_SANITIZER_UNDEFINED_BEHAVIOR=OFF

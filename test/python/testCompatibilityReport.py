@@ -36,6 +36,21 @@ def datapoint(name='value', identifier=0x4001, access='READ_WRITE', data_type='i
 class TestCompatibilityReport(unittest.TestCase):
     """Verify breaking and compatible model changes are classified."""
 
+    def test_load_metadata_accepts_validated_processor_catalog(self):
+        """Loading a validated model supplies only metadata fields to the catalog."""
+        validated = {
+            'enums': [],
+            'types': [],
+            'groups': [],
+            'structs': [],
+            'data_points': [],
+            'processors': [{'name': 'Control', 'function': 'control'}],
+        }
+        with patch.object(compatibilityReport, 'load_validated_model', return_value=validated):
+            metadata = compatibilityReport.load_metadata('model', 'schema')
+
+        self.assertEqual(metadata['summary']['datapoints'], 0)
+
     def test_legacy_id_retains_compatibility_after_id_change(self):
         """Accept an ID change when the previous ID remains a legacy identifier."""
         report = create_compatibility_report(
