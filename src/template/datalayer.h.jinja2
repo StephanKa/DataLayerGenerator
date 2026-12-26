@@ -535,8 +535,9 @@ struct GeneratedDispatcher
      * @return Dispatch success and the datapoint range-check result.
      */
     template<typename T>
-    [[nodiscard]] constexpr DataLayer::Detail::CheckResult setDatapoint(const uint32_t dataPointId, const T &value) const
+    [[nodiscard]] constexpr DataLayer::Detail::CheckResult setDatapoint([[maybe_unused]] const uint32_t dataPointId, [[maybe_unused]] const T &value) const
     {
+{%- if data_points %}
         switch (lookupDataPointIndex(dataPointId))
         {
 {%- for datapoint in data_points %}
@@ -546,6 +547,9 @@ struct GeneratedDispatcher
             default:
                 return {};
         }
+{%- else %}
+        return {};
+{%- endif %}
     }
 
     /** @brief Read a datapoint addressed by a current or legacy global identifier.
@@ -555,8 +559,9 @@ struct GeneratedDispatcher
      * @return Whether a readable datapoint of the requested type was found.
      */
     template<typename T>
-    [[nodiscard]] constexpr bool getDatapoint(const uint32_t dataPointId, T &value) const
+    [[nodiscard]] constexpr bool getDatapoint([[maybe_unused]] const uint32_t dataPointId, [[maybe_unused]] T &value) const
     {
+{%- if data_points %}
         switch (lookupDataPointIndex(dataPointId))
         {
 {%- for datapoint in data_points %}
@@ -566,6 +571,9 @@ struct GeneratedDispatcher
             default:
                 return false;
         }
+{%- else %}
+        return false;
+{%- endif %}
     }
 };
 

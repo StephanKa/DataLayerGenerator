@@ -2,6 +2,14 @@
 #include <include/datalayer.h>
 #include <test/modelTests.h>
 
+TEST_CASE("Empty model dispatcher rejects datapoint access")
+{
+    int value = 42;
+    REQUIRE_FALSE(Dispatcher.setDatapoint(0U, value).success);
+    REQUIRE_FALSE(Dispatcher.getDatapoint(0U, value));
+    REQUIRE(value == 42);
+}
+
 TEST_CASE("Test enums")
 {
     SECTION("enums with auto id")
