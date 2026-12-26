@@ -227,6 +227,7 @@ function renderAnalysis() {
   const budgets = document.querySelector('#payload-budget-list');
   const migrations = document.querySelector('#migration-list');
   const references = document.querySelector('#reference-list');
+  const compatibilityChanges = document.querySelector('#compatibility-change-list');
 
   if (!analysis.idRanges?.length) replaceWithEmpty(ranges, 'No groups defined.');
   else ranges.replaceChildren(...analysis.idRanges.map((range) =>
@@ -278,6 +279,29 @@ function renderAnalysis() {
   }
   if (!referenceItems.length) replaceWithEmpty(references, 'No references to browse.');
   else references.replaceChildren(...referenceItems);
+
+  const compatibility = analysis.compatibility || {};
+  if (compatibility.error) {
+    replaceWithEmpty(compatibilityChanges, compatibility.error);
+  } else {
+    const changes = [
+      ...(compatibility.breakingChanges || []).map((change) => ({change, breaking: true})),
+      ...(compatibility.compatibleChanges || []).map((change) => ({change, breaking: false})),
+    ];
+    if (!changes.length) {
+      replaceWithEmpty(compatibilityChanges, 'No compatibility changes since save.');
+    } else {
+      compatibilityChanges.replaceChildren(...changes.map(({change, breaking}) => {
+        const entity = change.datapoint || change.group || change.struct || change.enum || change.type || '';
+        const values = Object.hasOwn(change, 'previous') || Object.hasOwn(change, 'current') ?
+          `${JSON.stringify(change.previous)} -> ${JSON.stringify(change.current)}` : '';
+        const detail = [entity, values].filter(Boolean).join(': ');
+        const row = createAnalysisRow(`${breaking ? 'Breaking' : 'Compatible'}: ${change.kind}`, detail);
+        row.classList.add(breaking ? 'text-danger' : 'text-secondary');
+        return row;
+      }));
+    }
+  }
 }
 
 function render() {

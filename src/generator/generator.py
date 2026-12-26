@@ -20,6 +20,7 @@ from validatorException import DatapointException
 from umlGenerator import UML
 from overviewGenerator import Overview
 from modelMetadata import create_model_metadata
+from footprintReport import create_footprint_report
 from modelDocumentation import render_model_documentation
 
 GENERATED_FOLDER = '/generated/include'
@@ -318,6 +319,7 @@ def main(template_file_name, template_formatter_file_name, python_binding_file_n
     group_data_points_mapping = create_group_data_point_dict(data_points)
     perfect_hash_data = create_perfect_hash(data_points, groups)
     model_metadata = create_model_metadata(enums, groups, structs, data_points, types)
+    footprint_report = create_footprint_report(model_metadata, perfect_hash_data)
 
     if args.validate_only:
         report = {
@@ -337,6 +339,7 @@ def main(template_file_name, template_formatter_file_name, python_binding_file_n
     doc = Path(DOC_FOLDER.lstrip('/'))
     python = Path(PYTHON_FOLDER.lstrip('/'))
     outputs[doc / 'model-metadata.json'] = encode_output(json.dumps(model_metadata, indent=2), encoding='utf-8')
+    outputs[doc / 'model-footprint.json'] = encode_output(json.dumps(footprint_report, indent=2), encoding='utf-8')
     outputs[doc / 'model.rst'] = encode_output(render_model_documentation(model), encoding='utf-8', newline='\n')
 
     template = env.get_template(template_file_name)

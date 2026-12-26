@@ -71,12 +71,20 @@ Pushes and pull requests run host C++ builds and tests on GCC 14, Clang 21,
 and MSVC 2022, plus GCC ARM Cortex-M4 builds. Python generator tests, formatting
 and repository checks, Docker image builds, and the Conan package/consumer are
 separate jobs.
+The Conan consumer job covers the default package, a minimal no-`fmt`/no-persistence
+variant, and a variant with all optional server adapters enabled.
 
 The static-analysis job enables cppcheck, clang-tidy, and include-what-you-use.
 Its workflow job is marked `continue-on-error`; static-analysis findings are
 advisory and do not by themselves fail the required build/test status. The
 analyzer options can also be enabled locally with `ENABLE_CPPCHECK`,
 `ENABLE_CLANG_TIDY`, and `ENABLE_INCLUDE_WHAT_YOU_USE`.
+
+The coverage job runs the Python generator tests and native C++ suite with
+coverage enabled. Its Python and C++ summaries appear in the GitHub Actions job
+summary; detailed HTML reports and the C++ Cobertura XML report are available
+as the `coverage-reports` artifact. The job uses pinned, CI-only `coverage.py`
+and `gcovr` tools.
 
 ## List Presets
 
@@ -140,6 +148,31 @@ The executable reports the following cases:
 
 Run benchmarks in a Release build on the target hardware. The checked-in model is a small smoke fixture; generate a representative larger model before drawing conclusions about dispatch scaling.
 
+## Persistence Fuzzing
+
+The optional `journal_backend_fuzz` target uses Clang libFuzzer with AddressSanitizer and
+UndefinedBehaviorSanitizer to exercise arbitrary journal slots and validly framed records with
+mutated payloads. It requires a native Clang build and file-persistence support; it does not require
+Catch2:
+
+```bash
+cmake -S . -B build/fuzz -G Ninja \
+  -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DENABLE_TESTING=OFF \
+  -DENABLE_FMT=OFF \
+  -DENABLE_FILE_PERSISTENCE=ON \
+  -DENABLE_FUZZING=ON
+cmake --build build/fuzz --target journal_backend_fuzz
+./build/fuzz/test/fuzz/journal_backend_fuzz -max_total_time=30 -timeout=2 -max_len=900
+```
+
+Use the corpus argument supported by libFuzzer to retain interesting inputs across runs. Fuzzing is
+for host validation only; the fuzz target and sanitizer runtime are not part of embedded builds.
+
+The CI job runs this target for a bounded 30-second smoke session on Clang 21. Longer campaigns can
+reuse a local corpus and increase `-max_total_time`.
+
 ## Generator Checks
 
 Validate a model without writing generated files:
@@ -155,6 +188,22 @@ python src/generator/generator.py `
 
 Use `--check` instead to verify generated outputs, or `--dry-run` to list pending changes without
 writing files. `--check` returns status 1 when an expected output is missing or differs.
+
+Compare a candidate model against a baseline and fail CI on incompatible public model changes:
+
+```powershell
+python src/generator/compatibilityReport.py `
+  --previous-model path/to/baseline-model `
+  --current-model src/model `
+  --schema-dir src/generator `
+  --output build/model-compatibility.json `
+  --fail-on-breaking
+```
+
+The report checks datapoint IDs, types, array shape, access, migration permission, group persistence,
+and generated struct, enum, and alias definitions. New model elements and version changes are
+reported as compatible changes. The CI workflow compares pull requests with their base commit and
+pushes with the preceding commit.
 
 Generate artifacts directly outside CMake:
 

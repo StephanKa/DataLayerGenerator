@@ -88,7 +88,8 @@ reload. ZIP export includes the current unsaved model in canonical JSON files. Z
 the archive before replacing unsaved state, and changes reach disk only after a validated Save.
 Imports are limited to 8 MiB uncompressed (9 MiB uploaded); legacy exports omit ``model.json``.
 Legacy models remain unversioned on Save. The analysis pane shows ID collisions, payload estimates,
-migrations and references; Preview header renders the validated header without writing output.
+migrations, references, and compatibility changes since the last save; Preview header renders the
+validated header without writing output.
 
 Output Files
 ------------
@@ -122,6 +123,9 @@ All files are written under ``<out_dir>/generated/``:
    * - ``doc/model-metadata.json``
      - Machine-readable catalog of groups, global datapoint IDs, legacy IDs, types, access, versions,
        enums, structs, aliases, model counts, and the model fingerprint.
+   * - ``doc/model-footprint.json``
+     - Target-independent packed value-size estimates, unresolved value types, and raw dispatcher
+       table field sizes. The estimates exclude C++ ABI padding and runtime object overhead.
    * - ``test/modelTests.h``
      - Catch2 vectors derived from group persistence and versions, current and legacy datapoint IDs,
        access permissions, serialization sizes, and alias range boundaries.
@@ -149,13 +153,20 @@ and persistence values use ``sizeof`` and ``alignof`` and therefore match the ta
 are a portable estimate of the value initialization payload; use the final linker map for exact flash
 occupancy after zero-initialization, section placement, and linker optimizations.
 
+``model-footprint.json`` is generated before target compilation and is useful to compare model shapes
+without claiming a target-specific ABI. Its packed-value and dispatcher field-byte totals exclude
+padding. Use ``DataLayer::Model::datapointLayouts`` and ``groupLayouts`` from the compiled model for
+target-specific datapoint/group sizes, and the final linker map for actual binary occupancy.
+
 Model Compatibility
 -------------------
 
 ``compatibilityReport.py`` compares a current model with a validated baseline and writes a JSON report.
-It identifies breaking group removals or base-ID changes, removed datapoints, changed datapoint IDs or
-types, and removed read or write access. It also records compatible additions, retained legacy IDs, and
-datapoint version changes.
+It identifies breaking group removals, base-ID or persistence changes, datapoint ID/group/type/array
+shape changes, removed access or upgrade permission, and changed or removed generated structs, enums,
+and aliases. It also records compatible additions, retained legacy IDs, and version changes. Add
+``--fail-on-breaking`` to return a non-zero status when the report contains breaking changes; CI
+compares each pull request with its base commit and each push with the preceding commit.
 
 .. code-block:: bash
 
@@ -163,7 +174,8 @@ datapoint version changes.
      --previous-model path/to/previous-model \
      --current-model src/model \
      --schema-dir src/generator \
-     --output build/compatibility-report.json
+     --output build/compatibility-report.json \
+     --fail-on-breaking
 
 CMake Integration
 -----------------

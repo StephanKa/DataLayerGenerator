@@ -131,8 +131,24 @@ jobs:
         run: cmake --build --preset gcc-arm-${{ matrix.buildtype }}
 
   conan-package:
-    name: Conan package and consumer
+    name: Conan package and consumer (${{ matrix.variant }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: default-features
+            with_fmt: true
+            with_file_persistence: true
+            with_adapters: false
+          - variant: minimal-features
+            with_fmt: false
+            with_file_persistence: false
+            with_adapters: false
+          - variant: optional-adapters
+            with_fmt: false
+            with_file_persistence: true
+            with_adapters: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -147,7 +163,18 @@ jobs:
           uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - run: conan profile detect --exist-ok
-      - run: conan create . --build=missing
+      - name: Build package and verify consumer
+        env:
+          WITH_FMT: ${{ matrix.with_fmt }}
+          WITH_FILE_PERSISTENCE: ${{ matrix.with_file_persistence }}
+          WITH_ADAPTERS: ${{ matrix.with_adapters }}
+        run: >-
+          conan create . --build=missing
+          -o datalayer-generator/*:with_fmt=$WITH_FMT
+          -o datalayer-generator/*:with_file_persistence=$WITH_FILE_PERSISTENCE
+          -o datalayer-generator/*:with_opcua_adapter=$WITH_ADAPTERS
+          -o datalayer-generator/*:with_coap_adapter=$WITH_ADAPTERS
+          -o datalayer-generator/*:with_rest_json_adapter=$WITH_ADAPTERS
 
   python:
     name: Python generator tests
@@ -171,6 +198,201 @@ jobs:
           for test_file in test/python/test*.py; do
             .venv/bin/python "$test_file"
           done
+
+  coverage:
+    name: Python and C++ coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build gcc-14 g++-14
+      - name: Install build and coverage dependencies
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python \
+            -r src/generator/requirements.txt \
+            cmake==4.3.4 pybind11 coverage==7.10.6 gcovr==8.4
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Run Python tests with coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          coverage erase
+          first=true
+          for test_file in test/python/test*.py; do
+            if [ "$first" = true ]; then
+              coverage run --branch --source=src/generator "$test_file"
+              first=false
+            else
+              coverage run --append --branch --source=src/generator "$test_file"
+            fi
+          done
+          mkdir -p build/coverage/python
+          coverage html --directory build/coverage/python
+          echo "## Python coverage" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Configure Conan
+        run: conan profile detect --exist-ok
+      - name: Configure C++ coverage build
+        run: >-
+          cmake --preset gcc-14-release
+          -DENABLE_COVERAGE=ON
+          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+      - name: Build and test C++ coverage targets
+        run: |
+          cmake --build --preset gcc-14-release
+          ctest --preset gcc-14-release --output-on-failure
+      - name: Generate C++ coverage reports
+        run: |
+          mkdir -p build/coverage/cpp
+          gcovr --root . \
+            --object-directory build/release/gcc-14-release \
+            --filter 'src/include/' \
+            --xml-pretty --output build/coverage/cpp/coverage.xml \
+            --html-details build/coverage/cpp/index.html \
+            --txt-summary > "$RUNNER_TEMP/cpp-coverage.txt"
+          {
+            echo "## C++ coverage"
+            echo '```text'
+            cat "$RUNNER_TEMP/cpp-coverage.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: build/coverage/
+          if-no-files-found: error
+
+  model-compatibility:
+    name: Model compatibility
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install generator dependencies
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt
+      - name: Select baseline commit
+        id: baseline
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE"
+          else
+            base="$PUSH_BEFORE"
+          fi
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            base="$(git rev-parse HEAD^ 2>/dev/null || true)"
+          fi
+          echo "commit=$base" >> "$GITHUB_OUTPUT"
+      - name: Compare models and enforce compatibility
+        if: steps.baseline.outputs.commit != ''
+        shell: bash
+        env:
+          BASELINE_COMMIT: ${{ steps.baseline.outputs.commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/model-baseline"
+          git archive "$BASELINE_COMMIT" src/model | tar -x -C "$RUNNER_TEMP/model-baseline"
+          .venv/bin/python src/generator/compatibilityReport.py \
+            --previous-model "$RUNNER_TEMP/model-baseline/src/model" \
+            --current-model src/model \
+            --schema-dir src/generator \
+            --output model-compatibility.json \
+            --fail-on-breaking
+      - name: Add compatibility report to job summary
+        if: always() && steps.baseline.outputs.commit != ''
+        shell: bash
+        run: |
+          if [[ ! -f model-compatibility.json ]]; then
+            echo "## Model compatibility" >> "$GITHUB_STEP_SUMMARY"
+            echo "The comparison did not produce a report; inspect the preceding step." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          .venv/bin/python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path('model-compatibility.json').read_text(encoding='utf-8'))
+          print('## Model compatibility')
+          print(f"**Compatible:** {report['compatible']}")
+          for heading, key in (('Breaking changes', 'breakingChanges'), ('Compatible changes', 'compatibleChanges')):
+              print(f"\n### {heading}")
+              changes = report[key]
+              if not changes:
+                  print('None')
+              for change in changes:
+                  print(f"- `{change['kind']}`: {change.get('datapoint', change.get('group', change.get('struct', change.get('enum', change.get('type', '')))))}")
+          PY
+      - name: Note missing comparison baseline
+        if: steps.baseline.outputs.commit == ''
+        run: echo "No parent commit exists; model compatibility comparison was skipped."
+
+  persistence-fuzz:
+    name: Persistence fuzzing
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - name: Install Clang and sanitizer runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '/^fpr:/ {print $10; exit}')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo install -m 0644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/apt.llvm.org.asc
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev ninja-build
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r src/generator/requirements.txt cmake==4.3.4
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - run: conan profile detect --exist-ok
+      - name: Configure fuzz target
+        run: >-
+          cmake -S . -B build/fuzz -G Ninja
+          -DCMAKE_CXX_COMPILER=clang++-21
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_EXAMPLES=OFF
+          -DENABLE_TESTING=OFF
+          -DENABLE_FMT=OFF
+          -DENABLE_FILE_PERSISTENCE=ON
+          -DENABLE_FUZZING=ON
+          -DPython_EXECUTABLE="$GITHUB_WORKSPACE/.venv/bin/python"
+      - name: Build and run bounded fuzz session
+        run: |
+          cmake --build build/fuzz --target journal_backend_fuzz
+          ./build/fuzz/test/fuzz/journal_backend_fuzz -max_total_time=30 -timeout=2 -max_len=900 -print_final_stats=1
 
   formatting:
     name: Formatting and repository checks

@@ -1379,7 +1379,9 @@ TEST_CASE("Datapoint dispatcher and round trips")
     SECTION("arrayTest serialize and deserialize roundtrip")
     {
         const auto initialValue = arrayTest.get();
-        const auto serialized = arrayTest.serialize();
+        const auto serializedView = arrayTest.serialize();
+        std::array<std::byte, sizeof(decltype(arrayTest()))> serialized{};
+        std::ranges::copy(serializedView, serialized.begin());
 
         // overwrite with zeroed array
         constexpr std::array<Temperature, 10> zeroed{};
@@ -1388,7 +1390,8 @@ TEST_CASE("Datapoint dispatcher and round trips")
         arrayTest.deserialize(serialized);
         for (size_t i = 0; i < initialValue.size(); ++i)
         {
-            // TODO REQUIRE(arrayTest.get(i).raw == initialValue.at(i).raw);
+            REQUIRE(arrayTest.get(i).raw == initialValue.at(i).raw);
+            REQUIRE(arrayTest.get(i).value == initialValue.at(i).value);
         }
     }
 

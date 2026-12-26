@@ -28,6 +28,7 @@ formatters, optional Python bindings, and dependency-free transport adapter boun
 | **Range checking** | Alias types carry `Minimum`/`Maximum`; violations return `RangeCheck::underflow/overflow` |
 | **Versioning & migration** | Groups and datapoints carry versions; legacy IDs and byte-level migration callbacks support model evolution |
 | **Persistence** | `DLG2` records protect headers and data with CRC32, read legacy `DLG1`, and support optional rotating-slot recovery for suitable devices (`-DENABLE_FILE_PERSISTENCE=ON`) |
+| **Persistence fuzzing** | Optional Clang/libFuzzer target exercises journal recovery and record parsing with ASan/UBSan (`-DENABLE_FUZZING=ON`) |
 | **Change callbacks** | Optional allocation-free callback invoked after a successful datapoint write |
 | **Transport boundaries** | Dependency-free MQTT, CAN/CAN-FD, OPC UA, CoAP, and REST/JSON bridges; applications supply protocol stacks and codecs |
 | **fmt support** | Auto-generated `fmt::formatter<>` for all custom structs and enums (`-DENABLE_FMT=ON`) |
@@ -187,6 +188,17 @@ python src/generator/generator.py \
   --schema_dir src/generator --validate-only
 ```
 
+Compare two model revisions and make breaking API changes fail the check:
+
+```bash
+python src/generator/compatibilityReport.py \
+  --previous-model path/to/baseline-model \
+  --current-model src/model \
+  --schema-dir src/generator \
+  --output build/model-compatibility.json \
+  --fail-on-breaking
+```
+
 Use `--check` to compare generated output without writing, or `--dry-run` to list pending changes.
 Normal generation leaves unchanged files untouched. See the [generator guide](docs/generator.rst)
 for exit codes and migration from the previous `--check` behavior.
@@ -200,7 +212,8 @@ python src/generator/model_editor.py --model-dir src/model
 Open `http://127.0.0.1:5000`. The editor supports the canonical `groups.json`, `datapoints.json`,
 `structs.json`, `enums.json`, `types.json`, `processors.json`, and optional metadata-only `model.json`
 layout; use the generator directly for YAML or custom split-file models. Undo/redo, live validation,
-and ZIP import/export operate on unsaved changes; saving validates before writing.
+and ZIP import/export operate on unsaved changes; saving validates before writing. Its analysis panel
+also compares edits with the last saved model and highlights compatibility-breaking changes.
 
 Generated output under `build/generated/`:
 
@@ -214,6 +227,7 @@ Generated output under `build/generated/`:
 | `doc/overview.csv` | Datapoint overview table |
 | `doc/model.rst` | Generated model reference for Sphinx |
 | `doc/model-metadata.json` | Machine-readable model metadata and deterministic compatibility fingerprint for host tools |
+| `doc/model-footprint.json` | Packed value-size estimates and generated dispatcher table dimensions |
 | `test/modelTests.h` | Catch2 vectors for model IDs, access, ranges, serialization, and persistence metadata |
 
 See the [SEGGER RTT monitoring guide](https://stephanka.github.io/DataLayerGenerator/rtt.html) for the

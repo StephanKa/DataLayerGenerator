@@ -27,7 +27,8 @@ Validate a model without writing generated files:
 ```
 
 Remove `--validate-only` to generate C++ headers, formatter support, optional Python bindings, and model
-documentation. Generation also writes ``generated/doc/model-metadata.json`` for host tools and
+documentation. Generation also writes ``generated/doc/model-metadata.json`` for host tools,
+``generated/doc/model-footprint.json`` for packed value and dispatcher estimates, and
 ``generated/test/modelTests.h`` with Catch2 test vectors for IDs, legacy IDs, access permissions,
 serialization sizes, type range boundaries, and group persistence metadata. Model directories can
 contain JSON, YAML, or a mix of both; the generator merges all supported files before schema and
@@ -48,11 +49,13 @@ Compare a current model to a validated baseline before releasing a model update:
   --previous-model path\to\previous-model `
   --current-model src\model `
   --schema-dir src\generator `
-  --output build\compatibility-report.json
+  --output build\compatibility-report.json `
+  --fail-on-breaking
 ```
 
-The JSON report lists breaking removals, ID or type changes, lost read/write access, and compatible
-additions, retained legacy IDs, and version changes.
+The JSON report lists breaking group, datapoint, and generated type changes plus compatible
+additions, retained legacy IDs, and version changes. The ``--fail-on-breaking`` option is suitable for
+pre-release checks and CI.
 
 ## Local Model Editor
 
@@ -68,8 +71,8 @@ it intentionally supports only `groups.json`, `datapoints.json`, `structs.json`,
 
 The editor's analysis pane updates for unsaved edits. It displays group ID ranges and collisions,
 portable payload estimates against `maxPayloadBytes`, migration callback inventory, and navigable
-group/type/datapoint references. **Preview header** validates the current model and renders
-`datalayer.h` in memory without writing generated files.
+group/type/datapoint references, and compatibility changes against the last saved model. **Preview
+header** validates the current model and renders `datalayer.h` in memory without writing generated files.
 
 ## Tests
 

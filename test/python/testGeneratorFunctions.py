@@ -192,6 +192,7 @@ class TestGeneratorCli(unittest.TestCase):
         dry_run = self.run_generator('--dry-run')
         self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
         self.assertIn('create generated/include/datalayer.h', dry_run.stdout.replace('\\', '/'))
+        self.assertIn('create generated/doc/model-footprint.json', dry_run.stdout.replace('\\', '/'))
         self.assertFalse(self.output.exists())
 
     def test_incremental_generation_and_check_cover_every_output(self):
@@ -199,7 +200,7 @@ class TestGeneratorCli(unittest.TestCase):
         generated = self.run_generator()
         self.assertEqual(generated.returncode, 0, generated.stderr)
         files = sorted(path for path in self.output.rglob('*') if path.is_file())
-        self.assertEqual(len(files), 9)
+        self.assertEqual(len(files), 10)
         expected = {path: path.read_bytes() for path in files}
         for path in files:
             os.utime(path, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))

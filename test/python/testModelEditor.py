@@ -56,6 +56,32 @@ class TestModelEditor(unittest.TestCase):
         self.assertEqual(data['metadata']['groups'], ['Main'])
         self.assertEqual(data['metadata']['nextIds']['Main'], 1)
         self.assertEqual(data['metadata']['analysis']['collisions'], [])
+        self.assertTrue(data['metadata']['analysis']['compatibility']['compatible'])
+        self.assertEqual(data['metadata']['analysis']['compatibility']['breakingChanges'], [])
+
+    def test_analysis_reports_breaking_changes_and_save_resets_baseline(self):
+        """Report edits against the saved model, then reset the comparison after Save."""
+        model = valid_model()
+        model['Datapoints'][0]['type'] = 'uint32_t'
+
+        response = self.client.post('/api/analyze', json={'model': model})
+        compatibility = response.get_json()['metadata']['analysis']['compatibility']
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(compatibility['compatible'])
+        self.assertEqual(compatibility['breakingChanges'][0]['kind'], 'datapointTypeChanged')
+
+        saved = self.client.put('/api/model', json={'model': model})
+        saved_compatibility = saved.get_json()['metadata']['analysis']['compatibility']
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved_compatibility['compatible'])
+        self.assertEqual(saved_compatibility['breakingChanges'], [])
+
+    def test_editor_shows_saved_model_compatibility_changes(self):
+        """Expose compatibility changes in the editor analysis panel."""
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Compatibility changes since save', response.data)
 
     def test_analysis_reports_collisions_and_payload_budget(self):
         """Analysis reports unsaved relative ID collisions and budget overflow."""

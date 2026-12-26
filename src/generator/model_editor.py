@@ -17,6 +17,7 @@ from jsonschema import ValidationError
 if __package__:
     from . import generator as generator_module
     from . import validators as validators_module
+    from .compatibilityReport import create_compatibility_report
     from .constants import BASE_ACCESS, BASE_TYPES, PREFIX_MAP, SUPPORTED_PERSISTENCE
     from .generator import create_group_data_point_dict, create_perfect_hash, read_model_files, validate_json
     from .validatorException import DatapointException, EnumException, GroupException, StructException, TypeException, ProcessorException
@@ -24,6 +25,7 @@ if __package__:
 else:
     import generator as generator_module
     import validators as validators_module
+    from compatibilityReport import create_compatibility_report
     from constants import BASE_ACCESS, BASE_TYPES, PREFIX_MAP, SUPPORTED_PERSISTENCE
     from generator import create_group_data_point_dict, create_perfect_hash, read_model_files, validate_json
     from validatorException import DatapointException, EnumException, GroupException, StructException, TypeException, ProcessorException
@@ -373,6 +375,12 @@ def model_metadata(model):
     }
 
 
+def model_catalog(model, schema):
+    """Return validated compatibility metadata for an editor model."""
+    _, enums, types, groups, structs, data_points, _ = validated_sections(model, schema)
+    return generator_module.create_model_metadata(enums, groups, structs, data_points, types)
+
+
 def render_header_preview(model, schema):
     """Render the generated C++ header in memory without writing model output."""
     _, enums, types, groups, structs, data_points, processors = validated_sections(model, schema)
@@ -404,7 +412,32 @@ def create_app(model_dir, schema_dir):
     validate_model_layout(app.config['MODEL_DIR'])
     with app.config['SCHEMA_PATH'].open(encoding='utf-8') as file:
         app.config['SCHEMA'] = json.load(file)
-    load_model(app.config['MODEL_DIR'])
+    baseline_model = normalize_model(load_model(app.config['MODEL_DIR']))
+    baseline_validation = validate_model(baseline_model, app.config['SCHEMA'])
+    app.config['BASELINE_MODEL'] = baseline_model if baseline_validation['valid'] else None
+    app.config['BASELINE_ERROR'] = baseline_validation.get('error')
+
+    def editor_metadata(model):
+        """Return editor metadata with compatibility against the last saved model."""
+        metadata = model_metadata(model)
+        validation = validate_model(model, app.config['SCHEMA'])
+        if not validation['valid']:
+            compatibility = {
+                'compatible': None, 'breakingChanges': [], 'compatibleChanges': [],
+                'error': 'Compatibility analysis requires a valid current model.',
+            }
+        elif app.config['BASELINE_ERROR']:
+            compatibility = {
+                'compatible': None, 'breakingChanges': [], 'compatibleChanges': [],
+                'error': f"Compatibility analysis unavailable: {app.config['BASELINE_ERROR']}",
+            }
+        else:
+            compatibility = create_compatibility_report(
+                model_catalog(app.config['BASELINE_MODEL'], app.config['SCHEMA']),
+                model_catalog(model, app.config['SCHEMA']),
+            )
+        metadata['analysis']['compatibility'] = compatibility
+        return metadata
 
     @app.errorhandler(413)
     def request_too_large(_error):
@@ -429,7 +462,7 @@ def create_app(model_dir, schema_dir):
             validate_json(model, app.config['SCHEMA'])
         except MODEL_VALIDATION_ERRORS as error:
             return jsonify({'valid': False, 'error': str(error)}), 400
-        return jsonify({'model': model, 'metadata': model_metadata(model),
+        return jsonify({'model': model, 'metadata': editor_metadata(model),
                         'validation': validate_model(model, app.config['SCHEMA'])})
 
     @app.post('/api/validate')
@@ -454,7 +487,7 @@ def create_app(model_dir, schema_dir):
             validate_json(model, app.config['SCHEMA'])
         except ValidationError as error:
             return jsonify({'metadata': None, 'validation': {'valid': False, 'error': str(error)}})
-        return jsonify({'metadata': model_metadata(model), 'validation': validate_model(model, app.config['SCHEMA'])})
+        return jsonify({'metadata': editor_metadata(model), 'validation': validate_model(model, app.config['SCHEMA'])})
 
     @app.post('/api/preview')
     def preview():
@@ -487,7 +520,7 @@ def create_app(model_dir, schema_dir):
             return jsonify({'valid': False, 'error': str(error)}), 400
         if not validation['valid']:
             return jsonify(validation), 400
-        return jsonify({'model': model, 'metadata': model_metadata(model), 'validation': validation})
+        return jsonify({'model': model, 'metadata': editor_metadata(model), 'validation': validation})
 
     @app.post('/api/export')
     def export_model():
@@ -517,7 +550,9 @@ def create_app(model_dir, schema_dir):
         except MODEL_VALIDATION_ERRORS as error:
             return jsonify({'valid': False, 'error': str(error)}), 400
         write_model(app.config['MODEL_DIR'], model)
-        return jsonify({'valid': True, 'metadata': model_metadata(model), 'validation': validation})
+        app.config['BASELINE_MODEL'] = copy.deepcopy(model)
+        app.config['BASELINE_ERROR'] = None
+        return jsonify({'valid': True, 'metadata': editor_metadata(model), 'validation': validation})
 
     return app
 
