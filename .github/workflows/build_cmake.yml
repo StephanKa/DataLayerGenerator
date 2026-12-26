@@ -138,17 +138,17 @@ jobs:
       matrix:
         include:
           - variant: default-features
-            with_fmt: True
-            with_file_persistence: True
-            with_adapters: False
+            with_fmt: true
+            with_file_persistence: true
+            with_adapters: false
           - variant: minimal-features
-            with_fmt: False
-            with_file_persistence: False
-            with_adapters: False
+            with_fmt: false
+            with_file_persistence: false
+            with_adapters: false
           - variant: optional-adapters
-            with_fmt: False
-            with_file_persistence: True
-            with_adapters: True
+            with_fmt: false
+            with_file_persistence: true
+            with_adapters: true
     steps:
       - uses: actions/checkout@v7
         with:
