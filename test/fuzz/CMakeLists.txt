@@ -13,11 +13,6 @@ CHECK_CXX_SOURCE_COMPILES("
 extern \"C\" int LLVMFuzzerTestOneInput(const unsigned char *, unsigned long)
 {
     return 0;
-}
-
-int main()
-{
-    return 0;
 }" DATALAYER_HAS_FUZZER_SANITIZERS)
 UNSET(CMAKE_REQUIRED_FLAGS)
 UNSET(CMAKE_REQUIRED_LINK_OPTIONS)
