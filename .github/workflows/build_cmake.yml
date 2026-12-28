@@ -168,6 +168,7 @@ jobs:
           WITH_FMT: ${{ matrix.with_fmt }}
           WITH_FILE_PERSISTENCE: ${{ matrix.with_file_persistence }}
           WITH_ADAPTERS: ${{ matrix.with_adapters }}
+          VIRTUAL_ENV: ${{ github.workspace }}/.venv
         run: >-
           conan create . --build=missing
           -o datalayer-generator/*:with_fmt=$WITH_FMT
